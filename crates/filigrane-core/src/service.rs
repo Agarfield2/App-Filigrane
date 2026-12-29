@@ -6,8 +6,8 @@ use image::RgbImage;
 use rayon::prelude::*;
 
 use crate::{
-    assembler_pdf, enregistrer, filigraner, normaliser_texte, Document, Erreur, Moteur, Motif,
-    OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style,
+    assembler_pdf, enregistrer, filigraner, filigraner_pdf, normaliser_texte, Document, Erreur,
+    Moteur, Motif, OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style,
 };
 
 /// Pages en mémoire et calculées en même temps.
@@ -60,7 +60,28 @@ pub fn traiter_lot(
             Style::Etat(opt) => {
                 aplatir(moteur, tache, opt, &police, &fils, annuler, index, signaler)
             }
-            Style::Simple(_) => Err(Erreur::FormatNonPrisEnCharge),
+            Style::Simple(opt) => {
+                let mdp = tache.mot_de_passe.as_deref();
+                let mut avant_page = |page: u32, pages: u32| {
+                    if annuler.load(Ordering::Relaxed) {
+                        return Err(Erreur::Annule);
+                    }
+                    if page == 0 {
+                        signaler(Evenement::Debut { index, pages });
+                    }
+                    signaler(Evenement::Page { index, page });
+                    Ok(())
+                };
+                filigraner_pdf(
+                    moteur,
+                    &tache.source,
+                    mdp,
+                    opt,
+                    &police,
+                    None,
+                    &mut avant_page,
+                )
+            }
         }
         .and_then(|pdf| {
             if annuler.load(Ordering::Relaxed) {
@@ -107,7 +128,22 @@ pub fn apercu(
                 &police,
             ))
         }
-        Style::Simple(_) => Err(Erreur::FormatNonPrisEnCharge),
+        Style::Simple(opt) => {
+            let mdp = tache.mot_de_passe.as_deref();
+            let seulement = Some(page);
+            let pdf = filigraner_pdf(
+                moteur,
+                &tache.source,
+                mdp,
+                opt,
+                &police,
+                seulement,
+                &mut |_, _| Ok(()),
+            )?;
+            Ok(Document::depuis_pdf(moteur, pdf)?
+                .rendre_page(page, dpi)?
+                .image)
+        }
     }
 }
 

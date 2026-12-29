@@ -68,7 +68,14 @@ pub(crate) fn ouvrir_pdf<'m>(
     source: &Path,
     mot_de_passe: Option<&str>,
 ) -> Result<PdfDocument<'m>, Erreur> {
-    let octets = std::fs::read(source)?;
+    ouvrir_octets(moteur, std::fs::read(source)?, mot_de_passe)
+}
+
+fn ouvrir_octets<'m>(
+    moteur: &'m Moteur,
+    octets: Vec<u8>,
+    mot_de_passe: Option<&str>,
+) -> Result<PdfDocument<'m>, Erreur> {
     let doc = moteur
         .pdfium
         .load_pdf_from_byte_vec(octets, mot_de_passe)
@@ -112,6 +119,12 @@ impl<'m> Document<'m> {
             _ => return Err(Erreur::FormatNonPrisEnCharge),
         };
         Ok(Self { contenu })
+    }
+
+    pub(crate) fn depuis_pdf(moteur: &'m Moteur, octets: Vec<u8>) -> Result<Self, Erreur> {
+        Ok(Self {
+            contenu: Contenu::Pdf(ouvrir_octets(moteur, octets, None)?),
+        })
     }
 
     pub fn nombre_pages(&self) -> u32 {
