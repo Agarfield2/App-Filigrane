@@ -1,0 +1,30 @@
+/// Causes d'échec. Les messages restent neutres : ni nom de fichier, ni texte saisi.
+#[derive(Debug, thiserror::Error)]
+pub enum Erreur {
+    #[error("texte du filigrane vide")]
+    TexteVide,
+    #[error("réglage invalide : {champ}")]
+    OptionInvalide { champ: &'static str },
+    #[error("caractère absent de la police : {0}")]
+    CaractereManquant(char),
+    #[error("format non pris en charge")]
+    FormatNonPrisEnCharge,
+    #[error("PDF protégé par un mot de passe")]
+    MotDePasseRequis,
+    #[error("mot de passe incorrect")]
+    MotDePasseIncorrect,
+    #[error("PDF illisible")]
+    PdfIllisible,
+    #[error("PDF sans page")]
+    PdfVide,
+    #[error("photo illisible")]
+    PhotoIllisible,
+    #[error("police illisible")]
+    PoliceIllisible,
+    #[error("traitement annulé")]
+    Annule,
+    #[error("accès au fichier impossible : {0}")]
+    Io(#[from] std::io::Error),
+    #[error("moteur PDF : {0}")]
+    Pdfium(String),
+}
