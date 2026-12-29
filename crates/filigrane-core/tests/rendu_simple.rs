@@ -18,9 +18,18 @@ fn logo() -> OptionsSimple {
 
 /// Filigrane un document de test et l'enregistre dans un dossier temporaire.
 fn traiter(nom: &str, mdp: Option<&str>, opt: OptionsSimple) -> (tempfile::TempDir, Vec<u8>) {
+    traiter_fichier(&donnee(nom), mdp, opt)
+}
+
+fn traiter_fichier(
+    source: &Path,
+    mdp: Option<&str>,
+    opt: OptionsSimple,
+) -> (tempfile::TempDir, Vec<u8>) {
+    let nom = source.file_name().unwrap().to_str().unwrap();
     let d = tempfile::tempdir().unwrap();
     let t = Tache {
-        source: donnee(nom),
+        source: source.into(),
         mot_de_passe: mdp.map(Into::into),
         graine: 0,
     };
@@ -275,4 +284,68 @@ fn l_apercu_est_identique_au_resultat() {
     let resultat = rendre(&traiter("complet.pdf", None, texte("COPIE")).1);
     assert_eq!(vu.dimensions(), resultat.dimensions());
     assert!(vu == resultat);
+}
+
+/// PDF dont chaque page a le contenu donné ; toutes partagent la même police.
+fn pdf_brut(contenus: &[&str]) -> Vec<u8> {
+    let n = contenus.len();
+    let enfants: String = (0..n).map(|i| format!("{} 0 R ", 4 + 2 * i)).collect();
+    let mut objets = vec![
+        "<</Type/Catalog/Pages 2 0 R>>".to_owned(),
+        format!("<</Type/Pages/Count {n}/Kids[{enfants}]>>"),
+        "<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>".to_owned(),
+    ];
+    for (i, c) in contenus.iter().enumerate() {
+        objets.push(format!(
+            "<</Type/Page/Parent 2 0 R/MediaBox[0 0 600 800]/Contents {} 0 R\
+             /Resources<</Font<</F 3 0 R>>>>>>",
+            5 + 2 * i
+        ));
+        objets.push(format!("<</Length {}>>stream\n{c}\nendstream", c.len()));
+    }
+    let mut pdf = "%PDF-1.4\n".to_owned();
+    let mut table = String::new();
+    for (i, o) in objets.iter().enumerate() {
+        table += &format!("{:010} 00000 n \n", pdf.len());
+        pdf += &format!("{} 0 obj\n{o}\nendobj\n", i + 1);
+    }
+    let (debut, total) = (pdf.len(), objets.len() + 1);
+    pdf += &format!(
+        "xref\n0 {total}\n0000000000 65535 f \n{table}\
+         trailer<</Size {total}/Root 1 0 R>>\nstartxref\n{debut}\n%%EOF"
+    );
+    pdf.into_bytes()
+}
+
+/// Certains PDF laissent une découpe active en fin de page : le filigrane ne
+/// doit pas y rester enfermé.
+#[test]
+fn couvre_la_page_malgre_une_decoupe_ouverte() {
+    let texte_noir = "BT /F 20 Tf 40 40 Td (Page fictive) Tj ET";
+    for debut in [
+        "0 0 200 200 re W n",
+        "q 0 0 200 200 re W n",
+        "q q 0.5 0 0 0.5 10 10 cm 0 0 400 400 re W n",
+        "0 0 0 0 re W n",
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("decoupe.pdf");
+        let contenu = format!("{texte_noir} {debut}");
+        std::fs::write(&source, pdf_brut(&[&contenu, texte_noir])).unwrap();
+        let opt = OptionsSimple {
+            angle: 0.0,
+            taille: Some(12.0),
+            ..en_rouge(texte("LLLL"))
+        };
+        let (_d, pdf) = traiter_fichier(&source, None, opt);
+        let image = rendre(&pdf);
+        for i in 0..9 {
+            let (x, y) = ((i % 3) as f32 / 3.0, (i / 3) as f32 / 3.0);
+            let n = compter(&image, [x, y, x + 0.33, y + 0.33], rouge);
+            assert!(n > 30, "« {debut} » zone {i} : {n}");
+        }
+        for page in 0..2 {
+            assert!(texte_page(&pdf, page).contains("Page fictive"), "{debut}");
+        }
+    }
 }

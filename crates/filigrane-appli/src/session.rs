@@ -248,6 +248,15 @@ impl Session {
         nom
     }
 
+    /// La fenêtre vient de s'ouvrir ou d'être rechargée.
+    ///
+    /// Elle affiche les choix de départ : ceux d'avant ne doivent plus agir.
+    pub fn recommencer(&self) {
+        self.annuler();
+        let mut donnees = self.donnees();
+        (donnees.sortie, donnees.logo, donnees.police) = (None, None, None);
+    }
+
     /// Page filigranée, en JPEG.
     pub fn apercu(&self, id: u32, page: u32, reglages: &Reglages) -> Result<Vec<u8>, Message> {
         let (tache, logo, police) = {

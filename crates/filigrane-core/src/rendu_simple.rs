@@ -2,7 +2,7 @@
 //!
 //! Le motif est rangé une seule fois dans le document, puis rappelé partout où
 //! il apparaît. `pdfium-render` n'offre ce partage que par ses liaisons de bas
-//! niveau : tout le code `unsafe` du projet est dans la fonction `poser`.
+//! niveau : tout le code `unsafe` du projet est dans ce fichier.
 
 use std::collections::HashMap;
 use std::ffi::{c_int, c_ulong, c_void};
@@ -100,15 +100,70 @@ pub fn filigraner_pdf(
         poses.push((index as c_int, calque, page.placement));
     }
     let octets = std::fs::read(source)?;
-    poser(
-        moteur,
-        &octets,
-        mot_de_passe,
-        &calques,
-        &poses,
-        opt.dessous,
-        avant_page,
-    )
+    let mut ajouter = |octets: &[u8], mdp: Option<&str>| {
+        poser(
+            moteur,
+            octets,
+            mdp,
+            &calques,
+            &poses,
+            opt.dessous,
+            avant_page,
+        )
+    };
+    let resultat = ajouter(&octets, mot_de_passe)?;
+    if opt.dessous || !filigrane_coupe(moteur, &resultat, &poses)? {
+        return Ok(resultat);
+    }
+    // Le contenu d'origine laisse une découpe active : on l'isole, puis on recommence
+    let isole = isoler_contenu(&sans_protection(moteur, &octets, mot_de_passe)?)?;
+    let resultat = ajouter(&isole, None)?;
+    if filigrane_coupe(moteur, &resultat, &poses)? {
+        return Err(Erreur::Pdfium("filigrane coupé".to_owned()));
+    }
+    Ok(resultat)
+}
+
+/// Entoure le contenu de chaque page de `q … Q`, pour qu'il ne modifie plus ce
+/// qui est ajouté après lui.
+fn isoler_contenu(octets: &[u8]) -> Result<Vec<u8>, Erreur> {
+    let echec = |_| Erreur::PdfIllisible;
+    let mut doc = lopdf::Document::load_mem(octets).map_err(echec)?;
+    let pages: Vec<_> = doc.get_pages().into_values().collect();
+    for page in pages {
+        let contenu = doc.get_and_decode_page_content(page).map_err(echec)?;
+        let ouverts = contenu
+            .operations
+            .iter()
+            .fold(0usize, |n, o| match o.operator.as_str() {
+                "q" => n + 1,
+                "Q" => n.saturating_sub(1),
+                _ => n,
+            });
+        let mut flux = |texte: String| {
+            let flux = lopdf::Stream::new(lopdf::Dictionary::new(), texte.into_bytes());
+            lopdf::Object::Reference(doc.add_object(flux))
+        };
+        let avant = flux("q\n".to_owned());
+        let apres = flux("\nQ".repeat(ouverts + 1));
+
+        let dictionnaire = doc.get_dictionary(page).map_err(echec)?;
+        let mut contenus = match dictionnaire.get(b"Contents") {
+            Ok(c) => match doc.dereference(c).map_err(echec)?.1 {
+                lopdf::Object::Array(liste) => liste.clone(),
+                _ => vec![c.clone()],
+            },
+            Err(_) => continue,
+        };
+        contenus.insert(0, avant);
+        contenus.push(apres);
+        doc.get_dictionary_mut(page)
+            .map_err(echec)?
+            .set("Contents", contenus);
+    }
+    let mut resultat = Vec::new();
+    doc.save_to(&mut resultat)?;
+    Ok(resultat)
 }
 
 fn mesurer(doc: &PdfDocument) -> Result<Vec<Page>, Erreur> {
@@ -428,13 +483,64 @@ fn poser(
             verifier(b.is_true(b.FPDFPage_GenerateContent(page)), "contenu")?;
         }
 
-        let mut tampon = Tampon {
-            version: 1,
-            ecrire,
-            octets: Vec::new(),
-        };
-        let ecrit = b.FPDF_SaveAsCopy(doc, (&raw mut tampon).cast(), SANS_PROTECTION);
-        verifier(b.is_true(ecrit), "enregistrement")?;
-        Ok(tampon.octets)
+        copier(moteur, doc)
+    }
+}
+
+/// Écrit le document en mémoire, sans mot de passe.
+///
+/// # Safety
+/// `doc` doit être un document ouvert.
+unsafe fn copier(moteur: &Moteur, doc: FPDF_DOCUMENT) -> Result<Vec<u8>, Erreur> {
+    let b = moteur.pdfium.bindings();
+    let mut tampon = Tampon {
+        version: 1,
+        ecrire,
+        octets: Vec::new(),
+    };
+    // SAFETY : `doc` est ouvert et `tampon` vit pendant tout l'appel.
+    let ecrit = unsafe { b.FPDF_SaveAsCopy(doc, (&raw mut tampon).cast(), SANS_PROTECTION) };
+    verifier(b.is_true(ecrit), "enregistrement")?;
+    Ok(tampon.octets)
+}
+
+fn sans_protection(
+    moteur: &Moteur,
+    octets: &[u8],
+    mot_de_passe: Option<&str>,
+) -> Result<Vec<u8>, Erreur> {
+    let b = moteur.pdfium.bindings();
+    // SAFETY : le document est testé avant usage, et `octets` vit plus longtemps.
+    unsafe {
+        let doc = b.FPDF_LoadMemDocument64(octets, mot_de_passe);
+        verifier(!doc.is_null(), "ouverture")?;
+        let _doc = Garde(|| b.FPDF_CloseDocument(doc));
+        copier(moteur, doc)
+    }
+}
+
+/// Le filigrane, dernier objet de sa page, subit-il une découpe venue du contenu ?
+fn filigrane_coupe(
+    moteur: &Moteur,
+    octets: &[u8],
+    poses: &[(c_int, usize, Matrice)],
+) -> Result<bool, Erreur> {
+    let b = moteur.pdfium.bindings();
+    // SAFETY : mêmes règles que dans `poser` ; l'objet lu appartient à sa page.
+    unsafe {
+        let doc = b.FPDF_LoadMemDocument64(octets, None);
+        verifier(!doc.is_null(), "relecture")?;
+        let _doc = Garde(|| b.FPDF_CloseDocument(doc));
+        for (index, _, _) in poses {
+            let page = b.FPDF_LoadPage(doc, *index);
+            verifier(!page.is_null(), "relecture")?;
+            let _page = Garde(|| b.FPDF_ClosePage(page));
+            let objet = b.FPDFPage_GetObject(page, b.FPDFPage_CountObjects(page) - 1);
+            verifier(!objet.is_null(), "filigrane absent")?;
+            if b.FPDFClipPath_CountPaths(b.FPDFPageObj_GetClipPath(objet)) > 0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

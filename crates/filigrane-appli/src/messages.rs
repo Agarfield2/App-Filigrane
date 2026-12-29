@@ -33,6 +33,10 @@ impl From<&Erreur> for Message {
                 let texte = format!("Le caractère « {c} » ne peut pas être dessiné. Retire-le.");
                 return Self::nouveau("texte", texte);
             }
+            Erreur::TexteTropLong => (
+                "texte",
+                "Ce texte ne tient pas en entier sur la page. Raccourcis-le, ou réduis la taille ou l'espacement.",
+            ),
             Erreur::FormatNonPrisEnCharge => (
                 "format",
                 "Ce format n'est pas pris en charge. Utilise un PDF, JPG ou PNG.",

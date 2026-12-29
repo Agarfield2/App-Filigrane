@@ -7,6 +7,8 @@ pub enum Erreur {
     OptionInvalide { champ: &'static str },
     #[error("caractère absent de la police : {0}")]
     CaractereManquant(char),
+    #[error("le texte ne tient pas en entier sur la page")]
+    TexteTropLong,
     #[error("format non pris en charge")]
     FormatNonPrisEnCharge,
     #[error("PDF protégé par un mot de passe")]

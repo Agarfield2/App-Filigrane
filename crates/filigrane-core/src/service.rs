@@ -132,12 +132,12 @@ pub fn apercu(
         Style::Etat(opt) => {
             let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
             let image = doc.rendre_page(page, dpi)?.image;
-            Ok(filigraner(
+            filigraner(
                 &image,
                 opt,
                 &ParametresRendu::tirer(tache.graine, page),
                 &police,
-            ))
+            )
         }
         Style::Simple(opt) => {
             let mdp = tache.mot_de_passe.as_deref();
@@ -208,7 +208,7 @@ fn aplatir(
                 .map(|(page, image)| {
                     let p = ParametresRendu::tirer(tache.graine, page);
                     compresser(PageImage {
-                        image: filigraner(&image.image, opt, &p, police),
+                        image: filigraner(&image.image, opt, &p, police)?,
                         ..image
                     })
                 })

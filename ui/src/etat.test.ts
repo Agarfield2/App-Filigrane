@@ -1,5 +1,7 @@
+/// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
 import { type Fichier, DernierSeulement, blocage, dateDuJour, nombreOuRien, resumer } from "./etat";
+import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
   id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, ...surcharge,
@@ -85,4 +87,9 @@ test("lit les nombres à la française", () => {
   expect(nombreOuRien("-30")).toBe(-30);
   expect(nombreOuRien("abc")).toBeNull();
   expect(dateDuJour(new Date(2026, 11, 9))).toBe("09/12/2026");
+});
+
+test("le navigateur ne bloque jamais « Protéger » en silence", () => {
+  // Un champ refusé dans les options repliées rendait le bouton muet
+  expect(page).toMatch(/<form id="formulaire"[^>]*\snovalidate/);
 });

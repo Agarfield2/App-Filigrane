@@ -38,7 +38,7 @@ fn comparer(nom: &str, taille: (u32, u32), changer: impl Fn(&mut OptionsEtat)) {
         decalage: 0.5,
         teintes: (0..40).map(|i| i % 5).collect(),
     };
-    let rust = filigraner(&page, &opt, &p, &Police::embarquee());
+    let rust = filigraner(&page, &opt, &p, &Police::embarquee()).unwrap();
     let racine = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let python = image::open(racine.join(format!("reference/attendu/{nom}.png")))
         .unwrap()
@@ -88,6 +88,7 @@ fn l_apercu_ressemble_a_l_export() {
             &ParametresRendu::tirer(graine, 0),
             &Police::embarquee(),
         )
+        .unwrap()
     };
     let export = rendre(200, 5);
     let ajuster = |i: RgbImage| resize(&i, 595, 842, FilterType::Triangle);
@@ -144,8 +145,59 @@ fn supporte_les_cas_extremes() {
         ] {
             let mut opt = OptionsEtat::nouveau(&texte);
             (opt.taille, opt.espacement) = (taille, 0.3);
-            let r = filigraner(&page, &opt, &ParametresRendu::tirer(1, 0), &police);
-            assert_eq!(r.dimensions(), (l, h));
+            match filigraner(&page, &opt, &ParametresRendu::tirer(1, 0), &police) {
+                Ok(r) => assert_eq!(r.dimensions(), (l, h)),
+                Err(e) => assert!(matches!(e, Erreur::TexteTropLong), "{e}"),
+            }
         }
     }
+}
+
+/// La fin du texte ne doit jamais manquer sans prévenir.
+#[test]
+fn un_texte_long_apparait_en_entier() {
+    let police = Police::embarquee();
+    for (l, h) in [(595, 842), (842, 595)] {
+        let page = RgbImage::from_pixel(l, h, Rgb([255; 3]));
+        for (longueur, taille) in [(400, 13.5), (150, 40.0)] {
+            for graine in 0..5 {
+                let rendre = |fin: &str| {
+                    let mut opt = OptionsEtat::nouveau(&format!("a{}{fin}", ".".repeat(longueur)));
+                    opt.taille = taille;
+                    opt.teinte = Teinte::Unie(Couleur::NOIR);
+                    filigraner(&page, &opt, &ParametresRendu::tirer(graine, 0), &police).unwrap()
+                };
+                let (avec, sans) = (rendre("MMMM"), rendre(""));
+                let encre = |i: &RgbImage| i.pixels().filter(|p| p.0[0] < 170).count();
+                assert!(
+                    encre(&avec) > encre(&sans) + 100,
+                    "{l}x{h}, taille {taille}, graine {graine} : fin absente"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn refuse_un_texte_qui_ne_tient_pas() {
+    let page = RgbImage::from_pixel(595, 842, Rgb([255; 3]));
+    let mut opt = OptionsEtat::nouveau(&"Agence Dupont ".repeat(20));
+    opt.taille = 150.0;
+    let r = filigraner(
+        &page,
+        &opt,
+        &ParametresRendu::tirer(1, 0),
+        &Police::embarquee(),
+    );
+    assert!(matches!(r, Err(Erreur::TexteTropLong)));
+    // Si peu de lignes que rien ne serait visible
+    let mut opt = OptionsEtat::nouveau(TEXTE);
+    opt.espacement = 40.0;
+    let r = filigraner(
+        &page,
+        &opt,
+        &ParametresRendu::tirer(1, 0),
+        &Police::embarquee(),
+    );
+    assert!(matches!(r, Err(Erreur::TexteTropLong)));
 }

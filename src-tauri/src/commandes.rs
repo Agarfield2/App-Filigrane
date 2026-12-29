@@ -1,6 +1,7 @@
 //! Commandes appelées par l'interface. Elle ne reçoit ni n'envoie de chemin.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use filigrane_appli::{
     enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu, Message,
@@ -54,6 +55,12 @@ pub async fn etat_initial(app: AppHandle) -> Reponse<(Apparence, Vec<FichierVu>)
         .map(|f| lire_preferences(&f))
         .unwrap_or_default();
     en_fond(app, |session| {
+        session.recommencer();
+        // Une seule fois : recharger la fenêtre ne doit pas ramener un fichier retiré
+        static LUS: AtomicBool = AtomicBool::new(false);
+        if LUS.swap(true, Ordering::Relaxed) {
+            return Ok((apparence, session.lister()));
+        }
         let chemins: Vec<_> = std::env::args_os()
             .skip(1)
             .map(PathBuf::from)

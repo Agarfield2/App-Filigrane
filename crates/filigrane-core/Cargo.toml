@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 ab_glyph = "0.2.33"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
+lopdf = { version = "0.48.0", default-features = false }
 pdfium-render = "0.9.8"
 rand = "0.10.5"
 rand_chacha = "0.10.1"

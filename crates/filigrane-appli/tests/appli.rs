@@ -314,3 +314,21 @@ fn les_preferences_ne_gardent_que_l_apparence() {
     std::fs::write(&fichier, "{\"unique\": true}").unwrap();
     assert!(lire_preferences(&fichier).unique);
 }
+
+/// Une fenêtre rechargée affiche les choix de départ : la session doit suivre.
+#[test]
+fn une_fenetre_rechargee_oublie_les_chemins_choisis() {
+    let (d, chemins) = dossier(&[("a4.pdf", "a.pdf")]);
+    let ailleurs = tempfile::tempdir().unwrap();
+    let session = Session::nouvelle(moteur());
+    session.ajouter(&chemins);
+    session.choisir(Choix::Sortie, Some(ailleurs.path().into()));
+    session.choisir(Choix::Police, Some(donnee("a4.pdf")));
+    session.recommencer();
+    assert_eq!(session.lister().len(), 1);
+    assert_eq!(
+        session.proteger(&reglages(), &mut |_| {}).unwrap().reussis,
+        1
+    );
+    assert!(d.path().join("a_filigrane.pdf").exists());
+}

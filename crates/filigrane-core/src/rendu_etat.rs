@@ -2,12 +2,14 @@
 //!
 //! Méthode et coefficients issus de MTES-MCT/DossierFacile-Backend (licence MIT).
 
+use std::ops::Add;
+
 use ab_glyph::ScaleFont;
 use image::RgbImage;
 
 use crate::document::A4;
 use crate::police::{normaliser_texte, Police};
-use crate::{Couleur, OptionsEtat, ParametresRendu, Teinte};
+use crate::{Couleur, Erreur, OptionsEtat, ParametresRendu, Teinte};
 
 /// Gris, noir, noir léger, bleu nuit, rouge, avec leur opacité propre.
 const TEINTES: [([u8; 3], u8); 5] = [
@@ -19,8 +21,13 @@ const TEINTES: [([u8; 3], u8); 5] = [
 ];
 /// Diagonale d'une page A4 à 150 dpi, à laquelle se rapportent les coefficients.
 const DIAGONALE_REF: f32 = 2148.0;
+/// Hauteur de l'ondulation, à la diagonale de référence.
+const AMPLITUDE: f32 = 28.0;
 /// Plus petite taille de texte, en points sur une page A4.
 const TAILLE_MIN: f32 = 2.2;
+
+/// Lignes qui doivent montrer tout le texte ; sinon il se poursuit de ligne en ligne.
+const LIGNES_ENTIERES: usize = 3;
 
 /// Calque carré, couleurs prémultipliées par leur opacité.
 struct Calque {
@@ -132,16 +139,18 @@ impl Calque {
 }
 
 /// Applique le filigrane sur une page déjà convertie en image.
+///
+/// Échoue si le texte ne peut pas apparaître en entier sur la page.
 pub fn filigraner(
     page: &RgbImage,
     opt: &OptionsEtat,
     p: &ParametresRendu,
     police: &Police,
-) -> RgbImage {
+) -> Result<RgbImage, Erreur> {
     let (largeur, hauteur) = page.dimensions();
     let cote = (largeur as f32).hypot(hauteur as f32).ceil().max(1.0) as usize;
     let diag = cote as f32;
-    let lignes = dessiner_lignes(cote, largeur.min(hauteur) as f32 / A4.0, opt, p, police);
+    let lignes = dessiner_lignes(cote, (largeur, hauteur), opt, p, police)?;
 
     // Halo : le même texte, très flou, qui ternit légèrement le fond.
     // Calculé en petit : un flou aussi large n'a pas de détail à perdre.
@@ -149,7 +158,7 @@ pub fn filigraner(
     let facteur = (sigma / 3.0).max(1.0) as usize;
     let halo = lignes.reduire(facteur).flouter(sigma / facteur as f32);
 
-    let amplitude = 28.0 * diag / DIAGONALE_REF;
+    let amplitude = AMPLITUDE * diag / DIAGONALE_REF;
     let (sin, cos) = opt.angle.to_radians().sin_cos();
     let marge_x = ((cote - largeur as usize) / 2) as f32;
     let marge_y = ((cote - hauteur as usize) / 2) as f32;
@@ -176,43 +185,129 @@ pub fn filigraner(
             pixel[c] = valeur.round().clamp(0.0, 255.0) as u8;
         }
     }
-    resultat
+    Ok(resultat)
 }
 
-/// Répète le texte sur des lignes horizontales. `pt` : pixels par point.
+/// Partie d'une ligne qui reste dans la page après rotation, ou `None`.
+///
+/// `milieu` et `marge` : position de la ligne et demi-hauteur qu'elle occupe.
+fn partie_visible(
+    cote: usize,
+    (largeur, hauteur): (u32, u32),
+    angle: f32,
+    milieu: f32,
+    marge: f32,
+) -> Option<(f32, f32)> {
+    let (sin, cos) = angle.to_radians().sin_cos();
+    let centre = cote as f32 / 2.0;
+    let (mut debut, mut fin) = (0.0, cote as f32);
+    for y in [milieu - marge - centre, milieu + marge - centre] {
+        // Un point (x, y) de la ligne est dans la page si, une fois tourné, il
+        // respecte |a·x + b| <= demi pour la largeur et pour la hauteur
+        for (a, b, demi) in [
+            (cos, sin * y, largeur as f32 / 2.0),
+            (-sin, cos * y, hauteur as f32 / 2.0),
+        ] {
+            if a.abs() < 1e-6 {
+                if b.abs() > demi {
+                    return None;
+                }
+                continue;
+            }
+            let (u, v) = ((-demi - b) / a, (demi - b) / a);
+            debut = u.min(v).add(centre).max(debut);
+            fin = u.max(v).add(centre).min(fin);
+        }
+    }
+    (debut < fin).then_some((debut, fin))
+}
+
+/// Début du texte sur chaque ligne, pour qu'il soit lisible en entier.
+///
+/// Un texte court part du même point partout, comme dans le script d'origine.
+/// Un texte trop long pour une ligne se poursuit sur la suivante.
+fn departs(
+    visibles: &[Option<(f32, f32)>],
+    texte: f32,
+    periode: f32,
+    reprise: f32,
+) -> Result<Vec<f32>, Erreur> {
+    let entier = |(debut, fin): &(f32, f32)| (debut / periode).ceil() * periode + texte <= *fin;
+    if visibles.iter().flatten().filter(|v| entier(v)).count() >= LIGNES_ENTIERES {
+        return Ok(vec![0.0; visibles.len()]);
+    }
+    let (mut lu, mut complet) = (0.0, false);
+    let departs = visibles
+        .iter()
+        .map(|visible| {
+            let Some((debut, fin)) = visible else {
+                return 0.0;
+            };
+            let depart = (debut - lu).rem_euclid(periode) - periode;
+            complet |= lu + fin - debut >= texte;
+            // Reprend un peu avant la coupure, pour ne perdre aucune lettre
+            lu += (fin - debut - reprise).max(0.0);
+            depart
+        })
+        .collect();
+    if complet {
+        Ok(departs)
+    } else {
+        Err(Erreur::TexteTropLong)
+    }
+}
+
+/// Répète le texte sur des lignes horizontales.
 fn dessiner_lignes(
     cote: usize,
-    pt: f32,
+    page: (u32, u32),
     opt: &OptionsEtat,
     p: &ParametresRendu,
     police: &Police,
-) -> Calque {
+) -> Result<Calque, Erreur> {
     let mut calque = Calque::vide(cote);
     let diag = cote as f32;
+    // Pixels par point
+    let pt = page.0.min(page.1) as f32 / A4.0;
     let police = police.a_la_taille((opt.taille.max(TAILLE_MIN) * pt).clamp(1.0, diag.max(1.0)));
     let opacite = opt.opacite.unwrap_or(p.opacite);
     let motif: Vec<_> = (normaliser_texte(&opt.texte) + "   ")
         .chars()
         .map(|c| police.glyph_id(c))
         .collect();
-    if motif.iter().map(|g| police.h_advance(*g)).sum::<f32>() <= 0.0 {
-        return calque;
+    // Longueur d'une répétition, puis du texte sans l'espace qui le suit
+    let avances = |glyphes: &[ab_glyph::GlyphId]| -> f32 {
+        let paires = glyphes.windows(2).map(|g| police.kern(g[0], g[1]));
+        glyphes.iter().map(|g| police.h_advance(*g)).sum::<f32>() + paires.sum::<f32>()
+    };
+    let retour = police.kern(motif[motif.len() - 1], motif[0]);
+    let periode = avances(&motif) + retour;
+    let texte = avances(&motif[..motif.len() - 3]);
+    if texte <= 0.0 || periode <= 0.0 {
+        return Err(Erreur::TexteVide);
     }
 
     let pas = diag / p.divisions * opt.espacement;
     let demi_hauteur = (police.ascent() + police.descent()) / 2.0;
-    for (i, teinte) in p.teintes.iter().enumerate() {
-        let milieu = pas * (p.decalage + i as f32);
-        if milieu >= diag {
-            break;
-        }
+    let milieux: Vec<f32> = (0..p.teintes.len())
+        .map(|i| pas * (p.decalage + i as f32))
+        .take_while(|milieu| *milieu < diag)
+        .collect();
+    let marge = AMPLITUDE * diag / DIAGONALE_REF + demi_hauteur;
+    let visibles: Vec<_> = milieux
+        .iter()
+        .map(|m| partie_visible(cote, page, opt.angle, *m, marge))
+        .collect();
+    let departs = departs(&visibles, texte, periode, 2.0 * police.height())?;
+
+    for ((milieu, depart), teinte) in milieux.iter().zip(departs).zip(&p.teintes) {
         let (couleur, alpha) = match opt.teinte {
             Teinte::Multicolore => TEINTES[usize::from(*teinte) % TEINTES.len()],
             Teinte::Unie(Couleur { r, v, b }) => ([r, v, b], 255),
         };
         let force = f32::from(alpha) / 255.0 * opacite;
 
-        let mut x = 0.0;
+        let mut x = depart;
         let mut precedent = None;
         for glyphe in motif.iter().cycle() {
             if let Some(avant) = precedent {
@@ -221,8 +316,10 @@ fn dessiner_lignes(
             if x >= diag {
                 break;
             }
-            let place = glyphe
-                .with_scale_and_position(police.scale(), ab_glyph::point(x, milieu + demi_hauteur));
+            let place = glyphe.with_scale_and_position(
+                police.scale(),
+                ab_glyph::point(x, *milieu + demi_hauteur),
+            );
             if let Some(contour) = police.outline_glyph(place) {
                 let coin = contour.px_bounds().min;
                 contour.draw(|gx, gy, couverture| {
@@ -237,5 +334,5 @@ fn dessiner_lignes(
             precedent = Some(*glyphe);
         }
     }
-    calque
+    Ok(calque)
 }
