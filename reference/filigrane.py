@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Ajoute un filigrane sur un PDF, une photo, ou tous ceux d'un dossier.
 
 Le style par défaut ("etat") s'inspire de FiligraneFacile, le service public
