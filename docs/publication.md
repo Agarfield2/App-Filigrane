@@ -26,7 +26,10 @@ de postuler, une fois une première version publiée.
 À refaire à chaque mise à jour de Tauri : lancer l'application avec la variable
 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--log-net-log=C:\chemin\reseau.json`, protéger un
 fichier, fermer. Le journal ne doit contenir que `tauri.localhost` et `ipc.localhost`,
-et aucun événement `SOCKET_BYTES_SENT` ou `UDP_BYTES_SENT`.
+et aucun événement `SOCKET_BYTES_SENT` ou `UDP_BYTES_SENT`. `UDP_CONNECT` seul est normal :
+Chromium regarde si le PC a l'IPv6, sans rien envoyer.
+
+`--host-resolver-rules` ne couvre pas WebRTC, que ferme `--webrtc-ip-handling-policy`.
 
 ## Mettre PDFium à jour
 
