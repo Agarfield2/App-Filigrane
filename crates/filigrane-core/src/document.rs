@@ -1,0 +1,183 @@
+use std::io::Cursor;
+use std::path::{absolute, Path};
+
+use image::imageops::{overlay, resize, FilterType};
+use image::{DynamicImage, ImageDecoder, ImageReader, Rgb, RgbImage, RgbaImage};
+use pdfium_render::prelude::*;
+
+use crate::Erreur;
+
+/// Page A4 portrait, en points.
+pub(crate) const A4: (f32, f32) = (595.28, 841.89);
+const PIXELS_MAX: f64 = 16_000_000.0;
+const DIAGONALE_MAX: f64 = 5000.0;
+
+/// Accès à PDFium. Un seul par programme.
+pub struct Moteur {
+    pub(crate) pdfium: Pdfium,
+}
+
+impl Moteur {
+    /// Charge `pdfium.dll` depuis ce dossier précis, jamais depuis le PATH.
+    pub fn charger(dossier_dll: &Path) -> Result<Self, Erreur> {
+        let dll = absolute(dossier_dll)?.join(Pdfium::pdfium_platform_library_name());
+        let liaisons = Pdfium::bind_to_library(dll)?;
+        Ok(Self {
+            pdfium: Pdfium::new(liaisons),
+        })
+    }
+}
+
+impl From<PdfiumError> for Erreur {
+    fn from(e: PdfiumError) -> Self {
+        Self::Pdfium(e.to_string())
+    }
+}
+
+/// Page convertie en image, avec sa taille d'origine en points.
+pub struct PageImage {
+    pub image: RgbImage,
+    pub largeur_pt: f32,
+    pub hauteur_pt: f32,
+}
+
+pub struct Document<'m> {
+    contenu: Contenu<'m>,
+}
+
+enum Contenu<'m> {
+    Pdf(PdfDocument<'m>),
+    Photo(RgbaImage),
+}
+
+pub(crate) fn est_pdf(source: &Path) -> bool {
+    extension(source) == "pdf"
+}
+
+fn extension(source: &Path) -> String {
+    source
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .to_lowercase()
+}
+
+/// Lit le fichier en mémoire : l'original n'est ni verrouillé ni modifié.
+pub(crate) fn ouvrir_pdf<'m>(
+    moteur: &'m Moteur,
+    source: &Path,
+    mot_de_passe: Option<&str>,
+) -> Result<PdfDocument<'m>, Erreur> {
+    let octets = std::fs::read(source)?;
+    let doc = moteur
+        .pdfium
+        .load_pdf_from_byte_vec(octets, mot_de_passe)
+        .map_err(|e| match e {
+            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+                match mot_de_passe {
+                    None => Erreur::MotDePasseRequis,
+                    Some(_) => Erreur::MotDePasseIncorrect,
+                }
+            }
+            _ => Erreur::PdfIllisible,
+        })?;
+    if doc.pages().is_empty() {
+        return Err(Erreur::PdfVide);
+    }
+    Ok(doc)
+}
+
+pub(crate) fn lire_photo(source: &Path) -> Result<RgbaImage, Erreur> {
+    let octets = std::fs::read(source)?;
+    let illisible = |_| Erreur::PhotoIllisible;
+    let mut decodeur = ImageReader::new(Cursor::new(octets))
+        .with_guessed_format()?
+        .into_decoder()
+        .map_err(illisible)?;
+    let orientation = decodeur.orientation().map_err(illisible)?;
+    let mut photo = DynamicImage::from_decoder(decodeur).map_err(illisible)?;
+    photo.apply_orientation(orientation);
+    Ok(photo.into_rgba8())
+}
+
+impl<'m> Document<'m> {
+    pub fn ouvrir(
+        moteur: &'m Moteur,
+        source: &Path,
+        mot_de_passe: Option<&str>,
+    ) -> Result<Self, Erreur> {
+        let contenu = match extension(source).as_str() {
+            "pdf" => Contenu::Pdf(ouvrir_pdf(moteur, source, mot_de_passe)?),
+            "jpg" | "jpeg" | "png" => Contenu::Photo(lire_photo(source)?),
+            _ => return Err(Erreur::FormatNonPrisEnCharge),
+        };
+        Ok(Self { contenu })
+    }
+
+    pub fn nombre_pages(&self) -> u32 {
+        match &self.contenu {
+            Contenu::Pdf(doc) => doc.pages().len() as u32,
+            Contenu::Photo(_) => 1,
+        }
+    }
+
+    pub fn rendre_page(&self, index: u32, dpi: u16) -> Result<PageImage, Erreur> {
+        if index >= self.nombre_pages() {
+            return Err(Erreur::PdfIllisible);
+        }
+        match &self.contenu {
+            Contenu::Pdf(doc) => rendre_pdf(doc, index, dpi),
+            Contenu::Photo(photo) => Ok(poser_sur_a4(photo, dpi)),
+        }
+    }
+}
+
+fn rendre_pdf(doc: &PdfDocument, index: u32, dpi: u16) -> Result<PageImage, Erreur> {
+    let page = doc.pages().get(index as _)?;
+    let (largeur_pt, hauteur_pt) = (page.width().value, page.height().value);
+    let (l, h) = dimensions(largeur_pt, hauteur_pt, dpi);
+    let config = PdfRenderConfig::new().set_target_size(l as Pixels, h as Pixels);
+    let image = page.render_with_config(&config)?.as_image()?.into_rgb8();
+    Ok(PageImage {
+        image,
+        largeur_pt,
+        hauteur_pt,
+    })
+}
+
+/// Taille en pixels, réduite si la page dépasse les limites de mémoire.
+fn dimensions(largeur_pt: f32, hauteur_pt: f32, dpi: u16) -> (u32, u32) {
+    let (l, h) = (f64::from(largeur_pt), f64::from(hauteur_pt));
+    let zoom = (f64::from(dpi) / 72.0)
+        .min(DIAGONALE_MAX / l.hypot(h))
+        .min((PIXELS_MAX / (l * h)).sqrt());
+    let pixels = |cote: f64| ((cote * zoom).round() as u32).max(1);
+    (pixels(l), pixels(h))
+}
+
+fn poser_sur_a4(photo: &RgbaImage, dpi: u16) -> PageImage {
+    let (largeur_pt, hauteur_pt) = if photo.height() >= photo.width() {
+        A4
+    } else {
+        (A4.1, A4.0)
+    };
+    let (l, h) = dimensions(largeur_pt, hauteur_pt, dpi);
+    let echelle =
+        (f64::from(l) / f64::from(photo.width())).min(f64::from(h) / f64::from(photo.height()));
+    let cote = |c: u32, max: u32| ((f64::from(c) * echelle).round() as u32).clamp(1, max);
+    let reduite = resize(
+        photo,
+        cote(photo.width(), l),
+        cote(photo.height(), h),
+        FilterType::CatmullRom,
+    );
+    let mut fond = DynamicImage::ImageRgb8(RgbImage::from_pixel(l, h, Rgb([255; 3]))).into_rgba8();
+    let (x, y) = ((l - reduite.width()) / 2, (h - reduite.height()) / 2);
+    overlay(&mut fond, &reduite, i64::from(x), i64::from(y));
+    let image = DynamicImage::ImageRgba8(fond).into_rgb8();
+    PageImage {
+        image,
+        largeur_pt,
+        hauteur_pt,
+    }
+}
