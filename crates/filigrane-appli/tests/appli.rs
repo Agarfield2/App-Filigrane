@@ -351,3 +351,15 @@ fn le_dessin_ne_depend_que_du_document() {
     assert!(voir(&chemins[0]) == voir(&chemins[0]));
     assert!(voir(&chemins[0]) != voir(&chemins[1]));
 }
+
+#[test]
+fn un_fichier_retire_peut_etre_ajoute_de_nouveau() {
+    let (_d, chemins) = dossier(&[("a4.pdf", "a.pdf"), ("a4.pdf", "b.pdf")]);
+    let s = Session::nouvelle(moteur());
+    let id = s.ajouter(&chemins)[0].id;
+    assert_eq!(s.ajouter(&chemins).len(), 2);
+    assert_eq!(s.retirer(id).len(), 1);
+    assert_eq!(s.ajouter(&chemins).len(), 2);
+    s.vider();
+    assert_eq!(s.ajouter(&chemins).len(), 2);
+}

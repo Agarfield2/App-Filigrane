@@ -1,5 +1,9 @@
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::SystemTime;
 
 use image::codecs::jpeg::JpegEncoder;
 use image::RgbImage;
@@ -77,6 +81,7 @@ pub fn traiter_lot(
         .build()
         .map_err(std::io::Error::other)?;
 
+    let ambigus = noms_ambigus(taches);
     let mut bilan = Bilan::default();
     for (index, tache) in taches.iter().enumerate() {
         let resultat = match style {
@@ -111,7 +116,7 @@ pub fn traiter_lot(
                 return Err(Erreur::Annule);
             }
             let dossier = sortie.or(tache.source.parent()).unwrap_or(Path::new("."));
-            enregistrer(&pdf, dossier, &nom_sortie(taches, index))
+            enregistrer(&pdf, dossier, &nom_sortie(tache, &ambigus))
         });
         match resultat {
             Ok(sortie) => {
@@ -131,6 +136,36 @@ pub fn traiter_lot(
     Ok(bilan)
 }
 
+/// Page lue pour un aperçu, à réutiliser tant que le fichier ne change pas.
+pub struct PageGardee {
+    cle: ClePage,
+    image: RgbImage,
+}
+
+#[derive(PartialEq)]
+struct ClePage {
+    source: PathBuf,
+    mot_de_passe: Option<String>,
+    page: u32,
+    dpi: u16,
+    taille: u64,
+    modifie: Option<SystemTime>,
+}
+
+impl ClePage {
+    fn lire(tache: &Tache, page: u32, dpi: u16) -> Result<Self, Erreur> {
+        let infos = std::fs::metadata(&tache.source)?;
+        Ok(Self {
+            source: tache.source.clone(),
+            mot_de_passe: tache.mot_de_passe.clone(),
+            page,
+            dpi,
+            taille: infos.len(),
+            modifie: infos.modified().ok(),
+        })
+    }
+}
+
 /// Page filigranée telle qu'elle sera dans le résultat, à la finesse demandée.
 pub fn apercu(
     moteur: &Moteur,
@@ -139,13 +174,35 @@ pub fn apercu(
     style: &Style,
     dpi: u16,
 ) -> Result<RgbImage, Erreur> {
+    apercu_garde(moteur, tache, page, style, dpi, &mut None)
+}
+
+/// Comme [`apercu`], sans relire la page si c'est celle de `gardee`.
+///
+/// Sans effet sur le style simple, qui doit refaire le PDF.
+pub fn apercu_garde(
+    moteur: &Moteur,
+    tache: &Tache,
+    page: u32,
+    style: &Style,
+    dpi: u16,
+    gardee: &mut Option<Arc<PageGardee>>,
+) -> Result<RgbImage, Erreur> {
     let police = preparer(style)?;
     match style {
         Style::Etat(opt) => {
-            let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
-            let image = doc.rendre_page(page, dpi)?.image;
+            let cle = ClePage::lire(tache, page, dpi)?;
+            let lue = match gardee.take().filter(|g| g.cle == cle) {
+                Some(lue) => lue,
+                None => {
+                    let mdp = tache.mot_de_passe.as_deref();
+                    let doc = Document::ouvrir(moteur, &tache.source, mdp)?;
+                    let image = doc.rendre_page(page, dpi)?.image;
+                    Arc::new(PageGardee { cle, image })
+                }
+            };
             filigraner(
-                &image,
+                &gardee.insert(lue).image,
                 opt,
                 &ParametresRendu::tirer(tache.graine, page),
                 &police,
@@ -252,19 +309,43 @@ fn compresser(page: PageImage) -> Result<PageJpeg, Erreur> {
     })
 }
 
+fn en_texte(partie: Option<&OsStr>) -> String {
+    partie.unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// Nom et extension, sans distinction de casse.
+fn nom_et_extension(tache: &Tache) -> (String, String) {
+    let (nom, extension) = (tache.source.file_stem(), tache.source.extension());
+    (
+        en_texte(nom).to_lowercase(),
+        en_texte(extension).to_lowercase(),
+    )
+}
+
+/// Noms présents dans le lot avec plusieurs extensions.
+fn noms_ambigus(taches: &[Tache]) -> HashSet<String> {
+    let mut extensions = HashMap::new();
+    let mut ambigus = HashSet::new();
+    for (nom, extension) in taches.iter().map(nom_et_extension) {
+        match extensions.get(&nom) {
+            Some(connue) if *connue != extension => {
+                ambigus.insert(nom);
+            }
+            Some(_) => {}
+            None => {
+                extensions.insert(nom, extension);
+            }
+        }
+    }
+    ambigus
+}
+
 /// `carte.pdf` donne `carte_filigrane` ; avec `carte.jpg` dans le même lot,
 /// `carte_pdf_filigrane` et `carte_jpg_filigrane`.
-fn nom_sortie(taches: &[Tache], index: usize) -> String {
-    let decouper = |t: &Tache| {
-        let partie =
-            |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
-        (partie(t.source.file_stem()), partie(t.source.extension()))
-    };
-    let (nom, extension) = decouper(&taches[index]);
-    let ambigu = taches.iter().map(decouper).any(|(n, e)| {
-        n.to_lowercase() == nom.to_lowercase() && e.to_lowercase() != extension.to_lowercase()
-    });
-    if ambigu {
+fn nom_sortie(tache: &Tache, ambigus: &HashSet<String>) -> String {
+    let nom = en_texte(tache.source.file_stem());
+    if ambigus.contains(&nom.to_lowercase()) {
+        let extension = en_texte(tache.source.extension());
         format!("{nom}_{extension}_filigrane")
     } else {
         format!("{nom}_filigrane")

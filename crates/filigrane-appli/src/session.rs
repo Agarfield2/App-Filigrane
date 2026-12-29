@@ -1,9 +1,11 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
-    apercu, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur, Tache,
+    apercu_garde, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur,
+    PageGardee, Tache,
 };
 use image::codecs::jpeg::JpegEncoder;
 use serde::Serialize;
@@ -89,6 +91,10 @@ impl Fichier {
 #[derive(Default)]
 struct Donnees {
     fichiers: Vec<Fichier>,
+    /// Chemins de `fichiers`, pour écarter vite les doublons.
+    sources: HashSet<PathBuf>,
+    /// Page du dernier aperçu, oubliée dès qu'un fichier est retiré.
+    page_gardee: Option<Arc<PageGardee>>,
     dernier_id: u32,
     sortie: Option<PathBuf>,
     logo: Option<PathBuf>,
@@ -141,12 +147,16 @@ impl Session {
                 vec![chemin.clone()]
             };
             for source in sources {
-                if self.donnees().fichiers.iter().any(|f| f.source == source) {
+                if self.donnees().sources.contains(&source) {
                     continue;
                 }
                 // Hors verrou : ouvrir un gros fichier peut prendre du temps
                 let mut fichier = self.examiner(source);
                 let mut donnees = self.donnees();
+                // Un autre ajout a pu passer entre-temps
+                if !donnees.sources.insert(fichier.source.clone()) {
+                    continue;
+                }
                 donnees.dernier_id += 1;
                 fichier.vu.id = donnees.dernier_id;
                 donnees.fichiers.push(fichier);
@@ -206,12 +216,19 @@ impl Session {
 
     pub fn retirer(&self, id: u32) -> Vec<FichierVu> {
         let mut donnees = self.donnees();
-        donnees.fichiers.retain(|f| f.vu.id != id);
+        if let Some(position) = donnees.fichiers.iter().position(|f| f.vu.id == id) {
+            let retire = donnees.fichiers.remove(position);
+            donnees.sources.remove(&retire.source);
+            donnees.page_gardee = None;
+        }
         donnees.vues()
     }
 
     pub fn vider(&self) -> Vec<FichierVu> {
-        self.donnees().fichiers.clear();
+        let mut donnees = self.donnees();
+        donnees.fichiers.clear();
+        donnees.sources.clear();
+        donnees.page_gardee = None;
         Vec::new()
     }
 
@@ -259,13 +276,28 @@ impl Session {
 
     /// Page filigranée, en JPEG.
     pub fn apercu(&self, id: u32, page: u32, reglages: &Reglages) -> Result<Vec<u8>, Message> {
-        let (tache, logo, police) = {
+        let (tache, logo, police, mut gardee) = {
             let mut donnees = self.donnees();
             let tache = donnees.trouver(id)?.tache();
-            (tache, donnees.logo.clone(), donnees.police.clone())
+            let gardee = donnees.page_gardee.clone();
+            (tache, donnees.logo.clone(), donnees.police.clone(), gardee)
         };
         let style = reglages.style(logo.as_deref(), police.as_deref())?;
-        let image = apercu(self.moteur, &tache, page, &style, FINESSE_APERCU)?;
+        let image = apercu_garde(
+            self.moteur,
+            &tache,
+            page,
+            &style,
+            FINESSE_APERCU,
+            &mut gardee,
+        )?;
+        {
+            let mut donnees = self.donnees();
+            // Le fichier a pu être retiré pendant le calcul
+            if donnees.trouver(id).is_ok() {
+                donnees.page_gardee = gardee;
+            }
+        }
         let mut octets = Vec::new();
         JpegEncoder::new_with_quality(&mut octets, 92)
             .encode_image(&image)

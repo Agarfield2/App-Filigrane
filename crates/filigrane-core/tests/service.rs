@@ -2,6 +2,7 @@ mod commun;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Instant;
 
 use commun::{donnee, moteur};
@@ -221,4 +222,25 @@ fn deux_documents_ont_des_dessins_differents() {
     let graine = |nom| Tache::nouvelle(donnee(nom)).graine;
     assert_ne!(graine("a4.pdf"), graine("melange.pdf"));
     assert_ne!(graine("a4.pdf"), graine("pivote.pdf"));
+}
+
+#[test]
+fn l_apercu_ne_relit_la_page_que_si_elle_change() {
+    let d = tempfile::tempdir().unwrap();
+    let source = copier(d.path(), "melange.pdf", "a.pdf");
+    let mut gardee = None;
+    let mut voir = |page, texte: &str| {
+        let style = Style::Etat(OptionsEtat::nouveau(texte));
+        let t = tache(&source);
+        let image = apercu_garde(moteur(), &t, page, &style, 72, &mut gardee).unwrap();
+        assert!(image == apercu(moteur(), &t, page, &style, 72).unwrap());
+        gardee.clone().unwrap()
+    };
+    let premiere = voir(0, "COPIE");
+    assert!(Arc::ptr_eq(&premiere, &voir(0, "AUTRE")), "page relue");
+    voir(1, "COPIE");
+    voir(0, "COPIE");
+    // Le fichier est remplacé pendant que l'application est ouverte
+    copier(d.path(), "pivote.pdf", "a.pdf");
+    voir(0, "COPIE");
 }
