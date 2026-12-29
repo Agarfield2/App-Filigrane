@@ -31,6 +31,13 @@ Chromium regarde si le PC a l'IPv6, sans rien envoyer.
 
 `--host-resolver-rules` ne couvre pas WebRTC, que ferme `--webrtc-ip-handling-policy`.
 
+Ce journal ne voit pas tout : le module de compte Microsoft de WebView2 (`oneauth.dll`) se
+connecte par Windows, sans passer par Chromium. Les options `ms…OneAuth…` l'empêchent de se
+charger. Elles ne sont pas documentées par Microsoft et peuvent changer : vérifier aussi, avec
+`netstat -ano`, sur une dizaine de lancements d'une minute, qu'aucun processus
+`msedgewebview2.exe` de Filigrane n'a de connexion extérieure. Un seul lancement ne suffit pas,
+la connexion est intermittente.
+
 ## Mettre PDFium à jour
 
 PDFium lit des fichiers qui peuvent être piégés : le mettre à jour à chaque version de
