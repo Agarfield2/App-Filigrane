@@ -1,6 +1,7 @@
 //! Moteur de filigrane : aucune fonction ici n'affiche quoi que ce soit.
 
 mod document;
+mod ecriture;
 mod erreurs;
 mod options;
 mod parametres;
@@ -8,6 +9,7 @@ mod police;
 mod rendu_etat;
 
 pub use document::{Document, Moteur, PageImage};
+pub use ecriture::{assembler_pdf, enregistrer, PageJpeg};
 pub use erreurs::Erreur;
 pub use options::{composer_texte, Couleur, Motif, OptionsEtat, OptionsSimple, Style, Teinte};
 pub use parametres::ParametresRendu;
