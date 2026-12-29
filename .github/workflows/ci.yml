@@ -31,6 +31,21 @@ jobs:
       - run: cargo test --workspace --locked
       - run: npm test
 
+  failles:
+    runs-on: ubuntu-latest
+    env:
+      VERSION: 0.23.0
+      EMPREINTE: 4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811
+    steps:
+      - uses: actions/checkout@v7
+      - name: Failles connues des composants Rust
+        run: |
+          nom="cargo-audit-x86_64-unknown-linux-musl-v$VERSION"
+          curl -fsSL -o "$RUNNER_TEMP/audit.tgz" "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$VERSION/$nom.tgz"
+          echo "$EMPREINTE  $RUNNER_TEMP/audit.tgz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/audit.tgz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$nom/cargo-audit" audit
+
   installateur:
     needs: tests
     runs-on: windows-latest
