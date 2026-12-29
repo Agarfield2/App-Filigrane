@@ -11,7 +11,11 @@
   },
   "app": {
     "windows": [
-      { "title": "Filigrane", "width": 1100, "height": 800, "minWidth": 760, "minHeight": 600 }
+      { "title": "Filigrane", "width": 1100, "height": 800, "minWidth": 760, "minHeight": 600,
+        "incognito": true,
+        "generalAutofillEnabled": false,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking --disable-component-update --disable-domain-reliability --no-proxy-server --host-resolver-rules=\"MAP * ~NOTFOUND\""
+      }
     ],
     "security": {
       "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src ipc: http://ipc.localhost"

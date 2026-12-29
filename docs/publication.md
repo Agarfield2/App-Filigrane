@@ -2,6 +2,8 @@
 
 1. Mettre le même numéro dans `Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`
    et la fenêtre « À propos » (`ui/index.html`).
+   Ne pas publier un installateur construit sur un PC personnel : le programme contient
+   des chemins de dossiers, dont le nom d'utilisateur.
 2. Attendre que les vérifications GitHub réussissent, puis récupérer l'artefact
    `installateur-windows`.
 3. L'essayer sur un Windows **sans outils de développement** : installation sans droits
@@ -19,7 +21,17 @@ ce dépôt, l'authentification à deux facteurs et une page décrivant la politi
 signature. Le certificat est au nom de SignPath Foundation. Relire les conditions avant
 de postuler, une fois une première version publiée.
 
+## Contrôle réseau
+
+À refaire à chaque mise à jour de Tauri : lancer l'application avec la variable
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--log-net-log=C:\chemin\reseau.json`, protéger un
+fichier, fermer. Le journal ne doit contenir que `tauri.localhost` et `ipc.localhost`,
+et aucun événement `SOCKET_BYTES_SENT` ou `UDP_BYTES_SENT`.
+
 ## Mettre PDFium à jour
+
+PDFium lit des fichiers qui peuvent être piégés : le mettre à jour à chaque version de
+l'application.
 
 Le numéro et l'empreinte sont dans `outils/pdfium.ps1`. La version doit rester celle que
 vise `pdfium-render`. Relancer ensuite tous les tests.

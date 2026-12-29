@@ -107,3 +107,21 @@ fn page_absente() {
     let doc = Document::ouvrir(moteur(), &donnee("a4.pdf"), None).unwrap();
     assert!(doc.rendre_page(1, 72).is_err());
 }
+
+/// Quelques octets peuvent annoncer une image de plusieurs gigaoctets.
+#[test]
+fn refuse_une_photo_demesuree_sans_reserver_la_memoire() {
+    let mut jpeg = std::fs::read(donnee("exif.jpg")).unwrap();
+    let entete = jpeg
+        .windows(2)
+        .rposition(|o| o == [0xff, 0xc0] || o == [0xff, 0xc2])
+        .unwrap();
+    jpeg[entete + 5..entete + 9].copy_from_slice(&[0xfd, 0xe8, 0xfd, 0xe8]);
+    let d = tempfile::tempdir().unwrap();
+    let photo = d.path().join("bombe.jpg");
+    std::fs::write(&photo, jpeg).unwrap();
+    assert!(matches!(
+        Document::ouvrir(moteur(), &photo, None),
+        Err(Erreur::PhotoTropGrande)
+    ));
+}

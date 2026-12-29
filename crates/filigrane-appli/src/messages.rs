@@ -46,6 +46,10 @@ impl From<&Erreur> for Message {
             Erreur::PdfIllisible => ("illisible", "Ce PDF est abîmé ou illisible."),
             Erreur::PdfVide => ("illisible", "Ce PDF ne contient aucune page."),
             Erreur::PhotoIllisible => ("illisible", "Cette image est abîmée ou illisible."),
+            Erreur::PhotoTropGrande => (
+                "illisible",
+                "Cette image est trop grande. Réduis-la avant de l'ajouter.",
+            ),
             Erreur::PoliceIllisible => (
                 "reglage",
                 "Cette police est illisible. Choisis-en une autre.",

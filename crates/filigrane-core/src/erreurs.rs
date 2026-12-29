@@ -21,6 +21,8 @@ pub enum Erreur {
     PdfVide,
     #[error("photo illisible")]
     PhotoIllisible,
+    #[error("photo trop grande")]
+    PhotoTropGrande,
     #[error("police illisible")]
     PoliceIllisible,
     #[error("traitement annulé")]

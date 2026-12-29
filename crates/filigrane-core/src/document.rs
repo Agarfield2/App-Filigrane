@@ -10,6 +10,8 @@ use crate::Erreur;
 /// Page A4 portrait, en points.
 pub(crate) const A4: (f32, f32) = (595.28, 841.89);
 const PIXELS_MAX: f64 = 16_000_000.0;
+/// Au-dessus des plus grands capteurs de téléphone (200 millions de pixels).
+const PIXELS_PHOTO_MAX: u64 = 210_000_000;
 const DIAGONALE_MAX: f64 = 5000.0;
 
 /// Accès à PDFium. Un seul par programme.
@@ -113,6 +115,11 @@ pub(crate) fn lire_photo(source: &Path) -> Result<RgbaImage, Erreur> {
         .with_guessed_format()?
         .into_decoder()
         .map_err(illisible)?;
+    // Les dimensions annoncées sont lues avant de réserver la mémoire
+    let (l, h) = decodeur.dimensions();
+    if u64::from(l) * u64::from(h) > PIXELS_PHOTO_MAX {
+        return Err(Erreur::PhotoTropGrande);
+    }
     let orientation = decodeur.orientation().map_err(illisible)?;
     let mut photo = DynamicImage::from_decoder(decodeur).map_err(illisible)?;
     photo.apply_orientation(orientation);

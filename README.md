@@ -34,7 +34,7 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 |---|---|---|
 | Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |
-| Auteur, pièces jointes, texte caché | retirés | **conservés** |
+| Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** |
 | Retirer le filigrane | difficile | facile |
 
 ## Vie privée
@@ -42,8 +42,8 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 - L'application n'envoie rien et ne contient ni compte, ni publicité, ni statistiques.
 - Seuls les réglages d'aspect sont retenus. Le destinataire, le motif et les mots de
   passe ne sont jamais enregistrés.
-- L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. S'il
-  manque, l'installateur le télécharge chez Microsoft.
+- L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. L'application
+  lui coupe l'accès à Internet. S'il manque, l'installateur le télécharge chez Microsoft.
 - Si ton dossier est synchronisé (OneDrive, Google Drive…), ce service met lui-même
   tes fichiers en ligne.
 
@@ -52,6 +52,7 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 - Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.
 - Il peut recouvrir un QR code : vérifie qu'il se scanne encore.
 - Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
+- N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
 - L'arabe, l'hébreu et les emojis ne peuvent pas servir de texte de filigrane.
 
 ## Développer
