@@ -35,7 +35,7 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 | Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |
 | Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** |
-| Retirer le filigrane | difficile | facile |
+| Retirer le filigrane | difficile sur une carte ou une photo, **plus facile sur du texte noir** | facile |
 
 ## Vie privée
 
@@ -50,9 +50,15 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 ## Limites
 
 - Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.
+- Sur un document en texte noir (fiche de paie, avis d'imposition…), un simple réglage de
+  luminosité peut effacer le filigrane.
+- Des copies du même document avec des textes différents (autre destinataire, autre date)
+  peuvent être combinées pour le rendre illisible. À une même personne, renvoie le même
+  fichier plutôt que d'en créer un nouveau.
 - Il peut recouvrir un QR code : vérifie qu'il se scanne encore.
 - Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
 - N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
+- Un PDF dont une page est illisible est refusé en entier.
 - L'arabe, l'hébreu et les emojis ne peuvent pas servir de texte de filigrane.
 
 ## Développer
