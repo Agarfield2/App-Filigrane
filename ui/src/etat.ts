@@ -26,6 +26,7 @@ export interface Apparence {
   espacement: number;
   angle: number | null;
   finesse: number;
+  renforce: boolean;
   unique: boolean;
   dessous: boolean;
 }

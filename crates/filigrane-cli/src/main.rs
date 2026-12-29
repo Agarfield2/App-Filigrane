@@ -27,6 +27,9 @@ struct Arguments {
     /// Style etat : tout en gris foncé
     #[arg(long)]
     gris: bool,
+    /// Style etat : 2 lignes sur 5 en noir plein, pour un document en texte noir
+    #[arg(long)]
+    renforce: bool,
     /// Style etat : finesse de l'image, de 50 à 400
     #[arg(long, default_value_t = 200)]
     dpi: u16,
@@ -186,6 +189,7 @@ fn choisir_style(args: Arguments) -> Style {
             taille: args.taille.unwrap_or(base.taille),
             espacement: args.espacement,
             angle: args.angle.unwrap_or(base.angle),
+            renforce: args.renforce,
             dpi: args.dpi,
             police: args.police,
             ..base

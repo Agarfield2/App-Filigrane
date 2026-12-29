@@ -35,6 +35,7 @@ pub struct Apparence {
     pub espacement: f32,
     pub angle: Option<f32>,
     pub finesse: u16,
+    pub renforce: bool,
     pub unique: bool,
     pub dessous: bool,
 }
@@ -49,6 +50,7 @@ impl Default for Apparence {
             espacement: 1.0,
             angle: None,
             finesse: 200,
+            renforce: false,
             unique: false,
             dessous: false,
         }
@@ -80,6 +82,7 @@ impl Reglages {
                     taille: a.taille.unwrap_or(base.taille),
                     espacement: a.espacement,
                     angle: a.angle.unwrap_or(base.angle),
+                    renforce: a.renforce,
                     dpi: a.finesse,
                     police,
                     ..base

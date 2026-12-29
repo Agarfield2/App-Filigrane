@@ -54,6 +54,9 @@ pub struct OptionsEtat {
     pub taille: f32,
     pub espacement: f32,
     pub angle: f32,
+    /// Deux lignes sur cinq en noir plein : sur du texte noir, régler la
+    /// luminosité ne suffit plus à effacer le filigrane.
+    pub renforce: bool,
     pub dpi: u16,
     pub police: Option<PathBuf>,
 }
@@ -67,6 +70,7 @@ impl OptionsEtat {
             taille: 13.5,
             espacement: 1.0,
             angle: 25.0,
+            renforce: false,
             dpi: 200,
             police: None,
         }

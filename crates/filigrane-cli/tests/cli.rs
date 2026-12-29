@@ -68,7 +68,16 @@ fn accepte_toutes_les_options_du_script() {
         .join("../filigrane-core/assets/LiberationSans-Regular.ttf");
     let police = police.to_str().unwrap();
     let cas: [&[&str]; 9] = [
-        &["-t", "X", "--style", "etat", "--dpi", "50", "--gris"],
+        &[
+            "-t",
+            "X",
+            "--style",
+            "etat",
+            "--dpi",
+            "50",
+            "--gris",
+            "--renforce",
+        ],
         &[
             "--texte",
             "X",

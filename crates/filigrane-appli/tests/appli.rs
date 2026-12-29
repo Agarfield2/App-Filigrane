@@ -64,10 +64,12 @@ fn les_reglages_donnent_le_bon_style() {
     let mut r = reglages();
     r.saisie.libre = " Texte libre ".into();
     r.apparence.teinte = "#cc0000".into();
+    r.apparence.renforce = true;
     let Style::Etat(o) = r.style(None, None).unwrap() else {
         panic!()
     };
     assert_eq!(o.texte, "Texte libre");
+    assert!(o.renforce);
     assert_eq!(o.teinte, Teinte::Unie("#cc0000".parse().unwrap()));
 
     let Style::Simple(o) = interne().style(None, None).unwrap() else {
@@ -301,6 +303,7 @@ fn les_preferences_ne_gardent_que_l_apparence() {
             "espacement",
             "finesse",
             "opacite",
+            "renforce",
             "taille",
             "teinte",
             "unique",

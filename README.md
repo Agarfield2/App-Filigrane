@@ -51,7 +51,9 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 
 - Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.
 - Sur un document en texte noir (fiche de paie, avis d'imposition…), un simple réglage de
-  luminosité peut effacer le filigrane.
+  luminosité peut effacer le filigrane. Coche **Renforcer pour un document en texte noir** :
+  deux lignes sur cinq passent en noir plein et résistent. Contrôle l'aperçu, car elles
+  peuvent gêner la lecture d'un montant.
 - Des copies du même document avec des textes différents (autre destinataire, autre date)
   peuvent être combinées pour le rendre illisible. À une même personne, renvoie le même
   fichier plutôt que d'en créer un nouveau.

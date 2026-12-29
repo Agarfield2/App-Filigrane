@@ -39,6 +39,7 @@ function lireApparence(): Apparence {
     espacement: Number(champ("espacement").value),
     angle: nombreOuRien(champ("angle").value),
     finesse: Number(champ("finesse").value),
+    renforce: champ("renforce").checked,
     unique: champ("unique").checked,
     dessous: champ("dessous").checked,
   };
@@ -57,13 +58,14 @@ function afficherApparence(a: Apparence): void {
     // Une valeur absente de la liste laisserait le choix vide
     if (champ(id).value === "") champ(id).value = id === "espacement" ? "1" : "200";
   }
+  champ("renforce").checked = a.renforce;
   champ("unique").checked = a.unique;
   champ("dessous").checked = a.dessous;
 }
 
 const DEPART: Apparence = {
   usage: "identite", teinte: "auto", opacite: null, taille: null, espacement: 1,
-  angle: null, finesse: 200, unique: false, dessous: false,
+  angle: null, finesse: 200, renforce: false, unique: false, dessous: false,
 };
 
 // ---------- Aperçu ----------

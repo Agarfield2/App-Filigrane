@@ -19,6 +19,8 @@ const TEINTES: [([u8; 3], u8); 5] = [
     ([0, 0, 91], 170),
     ([255, 0, 0], 170),
 ];
+/// Teintes remplacées par du noir plein quand le filigrane est renforcé.
+const RENFORCEES: [u8; 2] = [1, 2];
 /// Diagonale d'une page A4 à 150 dpi, à laquelle se rapportent les coefficients.
 const DIAGONALE_REF: f32 = 2148.0;
 /// Hauteur de l'ondulation, à la diagonale de référence.
@@ -305,7 +307,11 @@ fn dessiner_lignes(
             Teinte::Multicolore => TEINTES[usize::from(*teinte) % TEINTES.len()],
             Teinte::Unie(Couleur { r, v, b }) => ([r, v, b], 255),
         };
-        let force = f32::from(alpha) / 255.0 * opacite;
+        let (couleur, force) = if opt.renforce && RENFORCEES.contains(teinte) {
+            ([0; 3], 1.0)
+        } else {
+            (couleur, f32::from(alpha) / 255.0 * opacite)
+        };
 
         let mut x = depart;
         let mut precedent = None;

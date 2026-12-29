@@ -201,3 +201,30 @@ fn refuse_un_texte_qui_ne_tient_pas() {
     );
     assert!(matches!(r, Err(Erreur::TexteTropLong)));
 }
+
+/// Sur du texte noir, éclaircir tout ce qui n'est pas noir efface les lignes
+/// claires : seules les lignes renforcées restent.
+#[test]
+fn les_lignes_renforcees_resistent_a_la_luminosite() {
+    let police = Police::embarquee();
+    let page = RgbImage::from_pixel(827, 1169, Rgb([255; 3]));
+    for teinte in [Teinte::Multicolore, Teinte::Unie(Couleur::GRIS)] {
+        for graine in 0..5 {
+            let noirs = |renforce| {
+                let opt = OptionsEtat {
+                    renforce,
+                    teinte,
+                    ..OptionsEtat::nouveau(TEXTE)
+                };
+                let p = ParametresRendu::tirer(graine, 0);
+                let image = filigraner(&page, &opt, &p, &police).unwrap();
+                image
+                    .pixels()
+                    .filter(|p| p.0.iter().all(|c| *c < 40))
+                    .count()
+            };
+            assert_eq!(noirs(false), 0, "graine {graine}");
+            assert!(noirs(true) > 1000, "graine {graine} : {}", noirs(true));
+        }
+    }
+}
