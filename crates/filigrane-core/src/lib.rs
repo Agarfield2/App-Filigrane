@@ -3,6 +3,7 @@
 mod document;
 mod ecriture;
 mod erreurs;
+mod fichiers;
 mod options;
 mod parametres;
 mod police;
@@ -13,6 +14,7 @@ mod service;
 pub use document::{Document, Moteur, PageImage};
 pub use ecriture::{assembler_pdf, enregistrer, PageJpeg};
 pub use erreurs::Erreur;
+pub use fichiers::{est_accepte, est_photo, fichiers_du_dossier};
 pub use options::{composer_texte, Couleur, Motif, OptionsEtat, OptionsSimple, Style, Teinte};
 pub use parametres::ParametresRendu;
 pub use police::{normaliser_texte, Police};

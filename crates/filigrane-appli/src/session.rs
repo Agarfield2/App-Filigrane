@@ -1,0 +1,368 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use filigrane_core::{
+    apercu, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur, Tache,
+};
+use image::codecs::jpeg::JpegEncoder;
+use serde::Serialize;
+
+use crate::{Message, Reglages, Usage};
+
+const FINESSE_APERCU: u16 = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EtatFichier {
+    Pret,
+    MotDePasse,
+    Erreur,
+}
+
+/// Fichier vu par l'interface : un numéro et un nom, jamais le chemin.
+#[derive(Debug, Clone, Serialize)]
+pub struct FichierVu {
+    pub id: u32,
+    pub nom: String,
+    pub photo: bool,
+    pub pages: u32,
+    pub etat: EtatFichier,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Progression {
+    Debut {
+        id: u32,
+        pages: u32,
+    },
+    /// `page` commence à 1.
+    Page {
+        id: u32,
+        page: u32,
+    },
+    Fini {
+        id: u32,
+        nom: String,
+    },
+    Echec {
+        id: u32,
+        message: Message,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct BilanVu {
+    pub reussis: usize,
+    pub echecs: usize,
+    /// Photos laissées de côté en « Document interne ».
+    pub ignores: usize,
+    pub annule: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Choix {
+    Sortie,
+    Logo,
+    Police,
+}
+
+struct Fichier {
+    vu: FichierVu,
+    source: PathBuf,
+    mot_de_passe: Option<String>,
+    graine: u64,
+}
+
+impl Fichier {
+    fn tache(&self) -> Tache {
+        Tache {
+            source: self.source.clone(),
+            mot_de_passe: self.mot_de_passe.clone(),
+            graine: self.graine,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Donnees {
+    fichiers: Vec<Fichier>,
+    dernier_id: u32,
+    sortie: Option<PathBuf>,
+    logo: Option<PathBuf>,
+    police: Option<PathBuf>,
+    dernier_resultat: Option<PathBuf>,
+}
+
+impl Donnees {
+    fn vues(&self) -> Vec<FichierVu> {
+        self.fichiers.iter().map(|f| f.vu.clone()).collect()
+    }
+
+    fn trouver(&mut self, id: u32) -> Result<&mut Fichier, Message> {
+        let inconnu = || Message::nouveau("inconnu", "Ce fichier n'est plus dans la liste.");
+        self.fichiers
+            .iter_mut()
+            .find(|f| f.vu.id == id)
+            .ok_or_else(inconnu)
+    }
+}
+
+/// Tout l'état de l'application, partagé entre les commandes.
+pub struct Session {
+    moteur: &'static Moteur,
+    donnees: Mutex<Donnees>,
+    annuler: AtomicBool,
+    occupe: AtomicBool,
+}
+
+impl Session {
+    pub fn nouvelle(moteur: &'static Moteur) -> Self {
+        Self {
+            moteur,
+            donnees: Mutex::default(),
+            annuler: AtomicBool::new(false),
+            occupe: AtomicBool::new(false),
+        }
+    }
+
+    fn donnees(&self) -> MutexGuard<'_, Donnees> {
+        self.donnees.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Ajoute fichiers et contenu de dossiers, sauf ceux déjà présents.
+    pub fn ajouter(&self, chemins: &[PathBuf]) -> Vec<FichierVu> {
+        for chemin in chemins {
+            let sources = if chemin.is_dir() {
+                fichiers_du_dossier(chemin, true).unwrap_or_default()
+            } else {
+                vec![chemin.clone()]
+            };
+            for source in sources {
+                if self.donnees().fichiers.iter().any(|f| f.source == source) {
+                    continue;
+                }
+                // Hors verrou : ouvrir un gros fichier peut prendre du temps
+                let mut fichier = self.examiner(source);
+                let mut donnees = self.donnees();
+                donnees.dernier_id += 1;
+                fichier.vu.id = donnees.dernier_id;
+                donnees.fichiers.push(fichier);
+            }
+        }
+        self.lister()
+    }
+
+    fn examiner(&self, source: PathBuf) -> Fichier {
+        let vu = FichierVu {
+            id: 0,
+            nom: source
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            photo: est_photo(&source),
+            pages: 0,
+            etat: EtatFichier::Pret,
+            message: None,
+        };
+        let graine = Tache::nouvelle(PathBuf::new()).graine;
+        let mut fichier = Fichier {
+            vu,
+            source,
+            mot_de_passe: None,
+            graine,
+        };
+        // L'échec éventuel est noté dans `vu`
+        let _ = self.ouvrir(&mut fichier.vu, &fichier.source, None);
+        fichier
+    }
+
+    fn ouvrir(&self, vu: &mut FichierVu, source: &Path, mdp: Option<&str>) -> Result<(), Erreur> {
+        let resultat = Document::ouvrir(self.moteur, source, mdp).map(|d| d.nombre_pages());
+        match resultat {
+            Ok(pages) => {
+                (vu.pages, vu.etat, vu.message) = (pages, EtatFichier::Pret, None);
+                Ok(())
+            }
+            Err(e) => {
+                vu.etat = match e {
+                    Erreur::MotDePasseRequis | Erreur::MotDePasseIncorrect => {
+                        EtatFichier::MotDePasse
+                    }
+                    _ => EtatFichier::Erreur,
+                };
+                vu.message = Some(Message::from(&e).texte);
+                Err(e)
+            }
+        }
+    }
+
+    pub fn lister(&self) -> Vec<FichierVu> {
+        self.donnees().vues()
+    }
+
+    pub fn retirer(&self, id: u32) -> Vec<FichierVu> {
+        let mut donnees = self.donnees();
+        donnees.fichiers.retain(|f| f.vu.id != id);
+        donnees.vues()
+    }
+
+    pub fn vider(&self) -> Vec<FichierVu> {
+        self.donnees().fichiers.clear();
+        Vec::new()
+    }
+
+    /// Le mot de passe reste en mémoire, jusqu'au retrait du fichier.
+    pub fn definir_mot_de_passe(&self, id: u32, mdp: &str) -> Result<FichierVu, Message> {
+        let (mut vu, source) = {
+            let mut donnees = self.donnees();
+            let fichier = donnees.trouver(id)?;
+            (fichier.vu.clone(), fichier.source.clone())
+        };
+        let resultat = self.ouvrir(&mut vu, &source, Some(mdp));
+        let mut donnees = self.donnees();
+        let fichier = donnees.trouver(id)?;
+        fichier.vu = vu.clone();
+        resultat?;
+        fichier.mot_de_passe = Some(mdp.to_owned());
+        Ok(vu)
+    }
+
+    /// Retient un chemin choisi dans une boîte de dialogue et rend son nom.
+    pub fn choisir(&self, choix: Choix, chemin: Option<PathBuf>) -> Option<String> {
+        let nom = chemin.as_deref().map(|c| {
+            c.file_name()
+                .unwrap_or(c.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        });
+        let mut donnees = self.donnees();
+        match choix {
+            Choix::Sortie => donnees.sortie = chemin,
+            Choix::Logo => donnees.logo = chemin,
+            Choix::Police => donnees.police = chemin,
+        }
+        nom
+    }
+
+    /// Page filigranée, en JPEG.
+    pub fn apercu(&self, id: u32, page: u32, reglages: &Reglages) -> Result<Vec<u8>, Message> {
+        let (tache, logo, police) = {
+            let mut donnees = self.donnees();
+            let tache = donnees.trouver(id)?.tache();
+            (tache, donnees.logo.clone(), donnees.police.clone())
+        };
+        let style = reglages.style(logo.as_deref(), police.as_deref())?;
+        let image = apercu(self.moteur, &tache, page, &style, FINESSE_APERCU)?;
+        let mut octets = Vec::new();
+        JpegEncoder::new_with_quality(&mut octets, 92)
+            .encode_image(&image)
+            .map_err(|_| Message::nouveau("apercu", "L'aperçu n'a pas pu être créé."))?;
+        Ok(octets)
+    }
+
+    pub fn proteger(
+        &self,
+        reglages: &Reglages,
+        signaler: &mut dyn FnMut(Progression),
+    ) -> Result<BilanVu, Message> {
+        if self.occupe.swap(true, Ordering::AcqRel) {
+            return Err(Message::nouveau(
+                "occupe",
+                "Un traitement est déjà en cours.",
+            ));
+        }
+        let _libre = Liberer(&self.occupe);
+        self.annuler.store(false, Ordering::Release);
+
+        let (ids, taches, total, sortie, logo, police) = {
+            let d = self.donnees();
+            let interne = reglages.apparence.usage == Usage::Interne;
+            let (ids, taches): (Vec<_>, Vec<_>) = d
+                .fichiers
+                .iter()
+                .filter(|f| !(interne && f.vu.photo))
+                .map(|f| (f.vu.id, f.tache()))
+                .unzip();
+            (
+                ids,
+                taches,
+                d.fichiers.len(),
+                d.sortie.clone(),
+                d.logo.clone(),
+                d.police.clone(),
+            )
+        };
+        if taches.is_empty() {
+            let texte = if total == 0 {
+                "Ajoute d'abord un fichier."
+            } else {
+                "« Document interne » n'accepte que les PDF."
+            };
+            return Err(Message::nouveau("vide", texte));
+        }
+        let style = reglages.style(logo.as_deref(), police.as_deref())?;
+        let mut suivre = |evenement| {
+            signaler(match evenement {
+                Evenement::Debut { index, pages } => Progression::Debut {
+                    id: ids[index],
+                    pages,
+                },
+                Evenement::Page { index, page } => Progression::Page {
+                    id: ids[index],
+                    page: page + 1,
+                },
+                Evenement::Fini { index, sortie } => {
+                    let nom = sortie
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
+                    self.donnees().dernier_resultat = Some(sortie);
+                    Progression::Fini {
+                        id: ids[index],
+                        nom,
+                    }
+                }
+                Evenement::Echec { index, erreur } => Progression::Echec {
+                    id: ids[index],
+                    message: erreur.into(),
+                },
+            });
+        };
+        let bilan = traiter_lot(
+            self.moteur,
+            &taches,
+            &style,
+            sortie.as_deref(),
+            &self.annuler,
+            &mut suivre,
+        )?;
+        Ok(BilanVu {
+            reussis: bilan.reussis,
+            echecs: bilan.echecs,
+            ignores: total - taches.len(),
+            annule: bilan.annule,
+        })
+    }
+
+    pub fn annuler(&self) {
+        self.annuler.store(true, Ordering::Release);
+    }
+
+    pub fn dernier_resultat(&self) -> Option<PathBuf> {
+        self.donnees().dernier_resultat.clone()
+    }
+}
+
+/// Rend la session disponible, même si le traitement s'interrompt.
+struct Liberer<'a>(&'a AtomicBool);
+
+impl Drop for Liberer<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}

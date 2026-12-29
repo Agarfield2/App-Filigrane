@@ -192,16 +192,8 @@ fn choisir_style(args: Arguments) -> Style {
 }
 
 fn lister(source: &Path, photos: bool) -> Result<Vec<PathBuf>, String> {
-    let accepte = |f: &Path| {
-        let extension = f
-            .extension()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase();
-        extension == "pdf" || photos && ["jpg", "jpeg", "png"].contains(&extension.as_str())
-    };
     if source.is_file() {
-        return if accepte(source) {
+        return if est_accepte(source, photos) {
             Ok(vec![source.to_owned()])
         } else {
             Err("format non pris en charge pour ce style".into())
@@ -210,24 +202,9 @@ fn lister(source: &Path, photos: bool) -> Result<Vec<PathBuf>, String> {
     if !source.is_dir() {
         return Err(format!("introuvable : {}", source.display()));
     }
-    let entrees = std::fs::read_dir(source).map_err(|e| e.to_string())?;
-    let mut fichiers: Vec<_> = entrees
-        .filter_map(|e| Some(e.ok()?.path()))
-        .filter(|f| f.is_file() && accepte(f) && !est_un_resultat(f))
-        .collect();
-    fichiers.sort();
+    let fichiers = fichiers_du_dossier(source, photos).map_err(|e| e.to_string())?;
     if fichiers.is_empty() {
         return Err("aucun fichier à traiter".into());
     }
     Ok(fichiers)
-}
-
-/// Reconnaît `x_filigrane` et `x_filigrane (2)`.
-fn est_un_resultat(fichier: &Path) -> bool {
-    let nom = fichier.file_stem().unwrap_or_default().to_string_lossy();
-    let base = match nom.strip_suffix(')').and_then(|n| n.rsplit_once(" (")) {
-        Some((base, n)) if !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()) => base,
-        _ => &nom,
-    };
-    base.ends_with("_filigrane")
 }
