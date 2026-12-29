@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "La fenêtre écoute les événements ; tout le reste passe par nos commandes.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
+}

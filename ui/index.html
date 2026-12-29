@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Filigrane</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <script type="module" src="/src/main.ts"></script>
+  </head>
+  <body>
+    <header id="depot">
+      <p><strong>Dépose tes PDF et photos ici</strong><span>Rien ne quitte ton ordinateur.</span></p>
+      <button type="button" id="parcourir">Parcourir…</button>
+    </header>
+
+    <main>
+      <section class="liste" aria-labelledby="titre-liste">
+        <div class="titre">
+          <h1 id="titre-liste">Fichiers</h1>
+          <button type="button" id="vider" class="discret" hidden>Tout retirer</button>
+        </div>
+        <ul id="fichiers"></ul>
+        <p id="liste-vide" class="aide">PDF, JPG ou PNG. Tu peux aussi déposer un dossier.</p>
+      </section>
+
+      <section class="apercu" aria-label="Aperçu">
+        <div id="cadre">
+          <img id="page" alt="" hidden />
+          <p id="apercu-message" class="aide" role="status">L'aperçu apparaîtra ici.</p>
+        </div>
+        <nav id="pages" aria-label="Pages" hidden>
+          <button type="button" id="precedente" aria-label="Page précédente">◀</button>
+          <span id="numero"></span>
+          <button type="button" id="suivante" aria-label="Page suivante">▶</button>
+        </nav>
+      </section>
+    </main>
+
+    <form id="formulaire" autocomplete="off">
+      <fieldset id="reglages">
+        <div class="ligne">
+          <label>Destinataire <input id="destinataire" maxlength="120" placeholder="Agence Dupont" /></label>
+          <label>Motif <input id="motif" maxlength="120" placeholder="Location appartement" /></label>
+        </div>
+
+        <div class="ligne usages" role="radiogroup" aria-label="Type de document">
+          <label class="usage">
+            <input type="radio" name="usage" value="identite" checked />
+            <span><strong>Pièce d'identité, justificatif</strong> Filigrane difficile à retirer</span>
+          </label>
+          <label class="usage">
+            <input type="radio" name="usage" value="interne" />
+            <span><strong>Document interne</strong> Le texte du PDF reste sélectionnable</span>
+          </label>
+        </div>
+        <p id="avertissement" class="note" hidden>
+          Ce filigrane s'enlève facilement, et le PDF garde son texte, ses métadonnées et ses pièces
+          jointes. Pour une pièce d'identité, choisis l'autre option.
+        </p>
+
+        <details id="avance">
+          <summary>Options avancées</summary>
+          <div class="grille">
+            <label class="large">Texte libre
+              <input id="libre" maxlength="300" placeholder="Remplace destinataire, motif et date" /></label>
+            <label>Couleur
+              <select id="teinte">
+                <option value="auto">Automatique</option>
+                <option value="gris">Gris</option>
+                <option value="choix">Autre…</option>
+              </select></label>
+            <label id="bloc-couleur" hidden>Teinte <input type="color" id="couleur" value="#1d3a6b" /></label>
+            <label>Opacité (%) <input id="opacite" type="number" min="1" max="100" placeholder="Auto" /></label>
+            <label><span id="nom-taille">Taille (points)</span>
+              <input id="taille" type="number" min="1" max="1000" step="0.5" placeholder="Auto" /></label>
+            <label>Inclinaison (°) <input id="angle" type="number" min="-180" max="180" placeholder="Auto" /></label>
+            <label>Espacement
+              <select id="espacement">
+                <option value="0.5">Serré</option>
+                <option value="0.7">Un peu serré</option>
+                <option value="1" selected>Normal</option>
+                <option value="1.5">Aéré</option>
+              </select></label>
+            <label class="identite">Finesse
+              <select id="finesse">
+                <option value="150">Fichier léger</option>
+                <option value="200" selected>Normale</option>
+                <option value="300">Élevée</option>
+              </select></label>
+            <div class="choix">
+              <span>Police</span>
+              <button type="button" data-choisir="police">Choisir…</button>
+              <button type="button" data-oublier="police" class="discret" hidden>Retirer</button>
+            </div>
+            <div class="choix interne">
+              <span>Logo à la place du texte</span>
+              <button type="button" data-choisir="logo">Choisir…</button>
+              <button type="button" data-oublier="logo" class="discret" hidden>Retirer</button>
+            </div>
+            <label class="case interne"><input type="checkbox" id="unique" /> Un seul grand filigrane</label>
+            <label class="case interne"><input type="checkbox" id="dessous" /> Derrière le contenu</label>
+            <button type="button" id="defaut" class="discret">Réglages de départ</button>
+          </div>
+        </details>
+      </fieldset>
+
+      <div class="actions">
+        <div class="choix">
+          <span>Enregistrer</span>
+          <button type="button" data-choisir="sortie">À côté de l'original</button>
+          <button type="button" data-oublier="sortie" class="discret" hidden>Par défaut</button>
+        </div>
+        <p id="etat" role="status"></p>
+        <progress id="progression" aria-label="Progression" hidden></progress>
+        <button type="button" id="ouvrir" hidden>Ouvrir le dossier</button>
+        <button type="button" id="annuler" hidden>Annuler</button>
+        <button type="submit" id="proteger" class="principal">Protéger</button>
+      </div>
+    </form>
+  </body>
+</html>

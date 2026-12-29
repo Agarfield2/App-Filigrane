@@ -1,0 +1,55 @@
+// Pas de console derrière la fenêtre dans la version distribuée
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod commandes;
+
+use filigrane_appli::Session;
+use filigrane_core::Moteur;
+use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
+
+fn main() {
+    // Le moteur vit autant que le programme. S'il manque, l'interface l'explique.
+    let session = Moteur::installe()
+        .ok()
+        .map(|m| Session::nouvelle(Box::leak(Box::new(m))));
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(commandes::Application { session })
+        .on_window_event(|fenetre, evenement| {
+            let WindowEvent::DragDrop(depot) = evenement else {
+                return;
+            };
+            let survol = matches!(
+                depot,
+                DragDropEvent::Enter { .. } | DragDropEvent::Over { .. }
+            );
+            // Un échec d'émission n'arrive qu'à la fermeture de la fenêtre
+            let _ = fenetre.emit("survol", survol);
+            if let DragDropEvent::Drop { paths, .. } = depot {
+                let (app, chemins) = (fenetre.app_handle().clone(), paths.clone());
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(session) = app.state::<commandes::Application>().session() {
+                        let _ = app.emit("fichiers", session.ajouter(&chemins));
+                    }
+                });
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commandes::etat_initial,
+            commandes::parcourir,
+            commandes::retirer,
+            commandes::vider,
+            commandes::definir_mot_de_passe,
+            commandes::choisir_chemin,
+            commandes::oublier_chemin,
+            commandes::apercu,
+            commandes::proteger,
+            commandes::annuler,
+            commandes::ouvrir_dossier,
+            commandes::enregistrer_apparence,
+        ])
+        .run(tauri::generate_context!())
+        .expect("la fenêtre n'a pas pu s'ouvrir");
+}

@@ -1,0 +1,344 @@
+import * as api from "./api";
+import {
+  type Apparence, type Fichier, type Saisie, type Usage,
+  DernierSeulement, blocage, dateDuJour, nombreOuRien, resumer,
+} from "./etat";
+
+const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
+const champ = (id: string) => $<HTMLInputElement>(id);
+
+let fichiers: Fichier[] = [];
+let actif: number | null = null;
+let page = 0;
+let occupe = false;
+let logo = false;
+/** Dernier résultat de chaque fichier, effacé au traitement suivant. */
+const resultats = new Map<number, { texte: string; echec: boolean }>();
+
+// ---------- Réglages ----------
+
+const lireUsage = () => document.querySelector<HTMLInputElement>("[name=usage]:checked")!.value as Usage;
+
+function lireSaisie(): Saisie {
+  return {
+    motif: champ("motif").value,
+    destinataire: champ("destinataire").value,
+    date: dateDuJour(),
+    libre: champ("libre").value,
+  };
+}
+
+function lireApparence(): Apparence {
+  const opacite = nombreOuRien(champ("opacite").value);
+  const teinte = champ("teinte").value;
+  return {
+    usage: lireUsage(),
+    teinte: teinte === "choix" ? champ("couleur").value : teinte,
+    opacite: opacite === null ? null : opacite / 100,
+    taille: nombreOuRien(champ("taille").value),
+    espacement: Number(champ("espacement").value),
+    angle: nombreOuRien(champ("angle").value),
+    finesse: Number(champ("finesse").value),
+    unique: champ("unique").checked,
+    dessous: champ("dessous").checked,
+  };
+}
+
+function afficherApparence(a: Apparence): void {
+  document.querySelector<HTMLInputElement>(`[name=usage][value=${a.usage}]`)!.checked = true;
+  const couleur = a.teinte.startsWith("#");
+  champ("teinte").value = couleur ? "choix" : a.teinte;
+  if (couleur) champ("couleur").value = a.teinte;
+  champ("opacite").value = a.opacite === null ? "" : String(Math.round(a.opacite * 100));
+  champ("taille").value = a.taille?.toString() ?? "";
+  champ("angle").value = a.angle?.toString() ?? "";
+  for (const [id, valeur] of [["espacement", a.espacement], ["finesse", a.finesse]] as const) {
+    champ(id).value = String(valeur);
+    // Une valeur absente de la liste laisserait le choix vide
+    if (champ(id).value === "") champ(id).value = id === "espacement" ? "1" : "200";
+  }
+  champ("unique").checked = a.unique;
+  champ("dessous").checked = a.dessous;
+}
+
+const DEPART: Apparence = {
+  usage: "identite", teinte: "auto", opacite: null, taille: null, espacement: 1,
+  angle: null, finesse: 200, unique: false, dessous: false,
+};
+
+// ---------- Aperçu ----------
+
+const image = $<HTMLImageElement>("page");
+
+function montrerApercu(octets: ArrayBuffer | null, message = ""): void {
+  if (image.src) URL.revokeObjectURL(image.src);
+  if (octets) image.src = URL.createObjectURL(new Blob([octets], { type: "image/jpeg" }));
+  else image.removeAttribute("src");
+  image.hidden = !octets;
+  $("apercu-message").textContent = message;
+}
+
+interface DemandeApercu { id: number; page: number; reglages: api.Reglages }
+
+const apercus = new DernierSeulement<DemandeApercu, ArrayBuffer>(
+  (d) => api.apercu(d.id, d.page, d.reglages),
+  (octets) => montrerApercu(octets),
+  (erreur) => montrerApercu(null, api.lireErreur(erreur)),
+);
+
+let minuterie: number | undefined;
+
+function rafraichirApercu(delai = 0): void {
+  clearTimeout(minuterie);
+  minuterie = window.setTimeout(() => {
+    const fichier = fichiers.find((f) => f.id === actif);
+    const saisie = lireSaisie();
+    const usage = lireUsage();
+    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo }) : null;
+    if (!fichier || fichier.etat !== "pret" || raison) {
+      apercus.oublier();
+      montrerApercu(null, fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
+      return;
+    }
+    if (image.hidden) $("apercu-message").textContent = "Préparation de l'aperçu…";
+    image.alt = `Aperçu de ${fichier.nom}, page ${page + 1}`;
+    apercus.demander({ id: fichier.id, page, reglages: { saisie, apparence: lireApparence() } });
+  }, delai);
+}
+
+// ---------- Affichage ----------
+
+function creer<K extends keyof HTMLElementTagNameMap>(
+  balise: K, proprietes: Partial<HTMLElementTagNameMap[K]>, ...enfants: Node[]
+): HTMLElementTagNameMap[K] {
+  const element = Object.assign(document.createElement(balise), proprietes);
+  element.append(...enfants);
+  return element;
+}
+
+function detail(f: Fichier): HTMLElement {
+  const resultat = resultats.get(f.id);
+  if (resultat) {
+    return creer("small", { textContent: resultat.texte, className: resultat.echec ? "erreur" : "fini" });
+  }
+  if (f.message) return creer("small", { textContent: f.message, className: "erreur" });
+  if (f.photo && lireUsage() === "interne") {
+    return creer("small", { textContent: "Photo : ignorée pour un document interne" });
+  }
+  return creer("small", { textContent: f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}` });
+}
+
+function ligneMotDePasse(f: Fichier): HTMLFormElement {
+  const saisie = creer("input", { type: "password", placeholder: "Mot de passe", autocomplete: "off" });
+  saisie.setAttribute("aria-label", `Mot de passe de ${f.nom}`);
+  const formulaire = creer("form", { className: "mot-de-passe" },
+    saisie, creer("button", { type: "submit", textContent: "Ouvrir", disabled: occupe }));
+  formulaire.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!saisie.value) return;
+    try {
+      const ouvert = await api.definirMotDePasse(f.id, saisie.value);
+      fichiers = fichiers.map((x) => (x.id === f.id ? ouvert : x));
+      informer("Le résultat ne sera pas protégé par mot de passe.");
+      selectionner(f.id);
+    } catch (erreur) {
+      fichiers = fichiers.map((x) => (x.id === f.id ? { ...x, message: api.lireErreur(erreur) } : x));
+      afficher();
+      document.querySelector<HTMLInputElement>(`[data-id="${f.id}"] input`)?.focus();
+    }
+  });
+  return formulaire;
+}
+
+function ligne(f: Fichier): HTMLLIElement {
+  const choisir = creer("button", { type: "button", className: "choisir", title: f.nom },
+    creer("span", { className: "nom", textContent: f.nom }), detail(f));
+  if (f.id === actif) choisir.setAttribute("aria-current", "true");
+  choisir.addEventListener("click", () => selectionner(f.id));
+  const retirer = creer("button", { type: "button", className: "retirer", textContent: "✕", disabled: occupe });
+  retirer.setAttribute("aria-label", `Retirer ${f.nom}`);
+  retirer.addEventListener("click", () => tenter(async () => recevoir(await api.retirer(f.id))));
+  const li = creer("li", { className: f.id === actif ? "actif" : "" }, choisir, retirer);
+  li.dataset.id = String(f.id);
+  if (f.etat === "mot_de_passe") li.append(ligneMotDePasse(f));
+  return li;
+}
+
+function afficher(): void {
+  $("fichiers").replaceChildren(...fichiers.map(ligne));
+  $("liste-vide").hidden = fichiers.length > 0;
+  $("vider").hidden = fichiers.length === 0 || occupe;
+
+  const fichier = fichiers.find((f) => f.id === actif);
+  $("pages").hidden = !fichier || fichier.pages < 2;
+  if (fichier) {
+    $("numero").textContent = `${page + 1} / ${fichier.pages}`;
+    champ("precedente").disabled = page === 0;
+    champ("suivante").disabled = page + 1 >= fichier.pages;
+  }
+  afficherReglages();
+}
+
+function afficherReglages(): void {
+  const usage = lireUsage();
+  $("avertissement").hidden = usage === "identite";
+  document.querySelectorAll<HTMLElement>(".interne").forEach((e) => (e.hidden = usage !== "interne"));
+  document.querySelectorAll<HTMLElement>(".identite").forEach((e) => (e.hidden = usage !== "identite"));
+  $("bloc-couleur").hidden = champ("teinte").value !== "choix";
+  $("nom-taille").textContent = logo && usage === "interne" ? "Largeur (points)" : "Taille (points)";
+
+  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo });
+  champ("proteger").disabled = occupe || raison !== null;
+  champ("proteger").title = raison ?? "";
+  $<HTMLFieldSetElement>("reglages").disabled = occupe;
+  champ("parcourir").disabled = occupe;
+  document.querySelectorAll<HTMLButtonElement>(".actions .choix button").forEach((b) => (b.disabled = occupe));
+  $("annuler").hidden = !occupe;
+  $("proteger").hidden = occupe;
+  $("progression").hidden = !occupe;
+}
+
+function informer(texte: string, erreur = false): void {
+  $("etat").textContent = texte;
+  $("etat").classList.toggle("erreur", erreur);
+}
+
+/** Exécute une action et affiche son erreur éventuelle. */
+async function tenter(action: () => Promise<void>): Promise<void> {
+  try {
+    await action();
+  } catch (erreur) {
+    informer(api.lireErreur(erreur), true);
+  }
+}
+
+function selectionner(id: number | null, numero = 0): void {
+  actif = id;
+  page = numero;
+  afficher();
+  rafraichirApercu();
+}
+
+function recevoir(liste: Fichier[]): void {
+  const connus = new Set(fichiers.map((f) => f.id));
+  const nouveau = liste.find((f) => !connus.has(f.id));
+  fichiers = liste;
+  if (nouveau) selectionner(nouveau.id);
+  else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
+  else afficher();
+}
+
+// ---------- Traitement ----------
+
+async function proteger(): Promise<void> {
+  if (occupe || champ("proteger").disabled) return;
+  occupe = true;
+  resultats.clear();
+  $("ouvrir").hidden = true;
+  informer("Préparation…");
+  afficher();
+  $("annuler").focus();
+
+  const barre = $<HTMLProgressElement>("progression");
+  barre.removeAttribute("value");
+  let pages = 0;
+  const nom = (id: number) => fichiers.find((f) => f.id === id)?.nom ?? "";
+  try {
+    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, (p) => {
+      switch (p.type) {
+        case "debut":
+          pages = p.pages;
+          informer(nom(p.id));
+          break;
+        case "page":
+          barre.max = pages;
+          barre.value = p.page;
+          informer(`${nom(p.id)} : page ${p.page} sur ${pages}`);
+          break;
+        case "fini":
+          resultats.set(p.id, { texte: `✓ ${p.nom}`, echec: false });
+          afficher();
+          break;
+        case "echec":
+          resultats.set(p.id, { texte: p.message.texte, echec: true });
+          afficher();
+          break;
+      }
+    });
+    informer(resumer(bilan), bilan.echecs > 0);
+    $("ouvrir").hidden = bilan.reussis === 0;
+  } catch (erreur) {
+    informer(api.lireErreur(erreur), true);
+  }
+  occupe = false;
+  afficher();
+  ($("ouvrir").hidden ? $("proteger") : $("ouvrir")).focus();
+}
+
+// ---------- Branchements ----------
+
+const LIBELLES: Record<api.Quoi, string> = {
+  sortie: "À côté de l'original", logo: "Choisir…", police: "Choisir…",
+};
+
+function noterChemin(quoi: api.Quoi, nom: string | null): void {
+  const bouton = document.querySelector<HTMLButtonElement>(`[data-choisir=${quoi}]`)!;
+  bouton.textContent = nom ?? LIBELLES[quoi];
+  document.querySelector<HTMLElement>(`[data-oublier=${quoi}]`)!.hidden = nom === null;
+  if (quoi === "logo") logo = nom !== null;
+  afficherReglages();
+  if (quoi !== "sortie") rafraichirApercu();
+}
+
+let sauvegarde: number | undefined;
+
+function reglagesChanges(delai: number): void {
+  resultats.clear();
+  afficher();
+  rafraichirApercu(delai);
+  clearTimeout(sauvegarde);
+  sauvegarde = window.setTimeout(() => void api.enregistrerApparence(lireApparence()), 500);
+}
+
+$("formulaire").addEventListener("submit", (e) => {
+  e.preventDefault();
+  void proteger();
+});
+$("reglages").addEventListener("input", () => reglagesChanges(300));
+$("defaut").addEventListener("click", () => {
+  afficherApparence({ ...DEPART, usage: lireUsage() });
+  champ("libre").value = "";
+  reglagesChanges(0);
+});
+$("parcourir").addEventListener("click", () => tenter(async () => recevoir(await api.parcourir())));
+$("vider").addEventListener("click", () => tenter(async () => recevoir(await api.vider())));
+$("annuler").addEventListener("click", () => tenter(async () => {
+  informer("Annulation…");
+  await api.annuler();
+}));
+$("ouvrir").addEventListener("click", () => tenter(api.ouvrirDossier));
+$("precedente").addEventListener("click", () => selectionner(actif, page - 1));
+$("suivante").addEventListener("click", () => selectionner(actif, page + 1));
+document.querySelectorAll<HTMLElement>("[data-choisir]").forEach((bouton) => {
+  const quoi = bouton.dataset.choisir as api.Quoi;
+  bouton.addEventListener("click", () => tenter(async () => {
+    const nom = await api.choisirChemin(quoi);
+    if (nom !== null) noterChemin(quoi, nom);
+  }));
+});
+document.querySelectorAll<HTMLElement>("[data-oublier]").forEach((bouton) => {
+  const quoi = bouton.dataset.oublier as api.Quoi;
+  bouton.addEventListener("click", () => tenter(async () => {
+    await api.oublierChemin(quoi);
+    noterChemin(quoi, null);
+  }));
+});
+
+void api.surFichiers(recevoir);
+void api.surSurvol((survol) => document.body.classList.toggle("survol", survol));
+void tenter(async () => {
+  const [apparence, presents] = await api.etatInitial();
+  afficherApparence(apparence);
+  recevoir(presents);
+});
+afficher();

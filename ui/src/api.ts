@@ -1,0 +1,51 @@
+// Appels au moteur. Les fichiers y sont désignés par un numéro, jamais par un chemin.
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import type { Apparence, Bilan, Fichier, Saisie } from "./etat";
+
+export interface Message {
+  code: string;
+  texte: string;
+}
+export interface Reglages {
+  saisie: Saisie;
+  apparence: Apparence;
+}
+export type Progression =
+  | { type: "debut"; id: number; pages: number }
+  | { type: "page"; id: number; page: number }
+  | { type: "fini"; id: number; nom: string }
+  | { type: "echec"; id: number; message: Message };
+export type Quoi = "sortie" | "logo" | "police";
+
+export const etatInitial = () => invoke<[Apparence, Fichier[]]>("etat_initial");
+export const parcourir = () => invoke<Fichier[]>("parcourir");
+export const retirer = (id: number) => invoke<Fichier[]>("retirer", { id });
+export const vider = () => invoke<Fichier[]>("vider");
+export const definirMotDePasse = (id: number, motDePasse: string) =>
+  invoke<Fichier>("definir_mot_de_passe", { id, motDePasse });
+export const choisirChemin = (quoi: Quoi) => invoke<string | null>("choisir_chemin", { quoi });
+export const oublierChemin = (quoi: Quoi) => invoke<void>("oublier_chemin", { quoi });
+export const apercu = (id: number, page: number, reglages: Reglages) =>
+  invoke<ArrayBuffer>("apercu", { id, page, reglages });
+export const annuler = () => invoke<void>("annuler");
+export const ouvrirDossier = () => invoke<void>("ouvrir_dossier");
+export const enregistrerApparence = (apparence: Apparence) =>
+  invoke<void>("enregistrer_apparence", { apparence });
+
+export function proteger(reglages: Reglages, suivre: (p: Progression) => void): Promise<Bilan> {
+  const canal = new Channel<Progression>();
+  canal.onmessage = suivre;
+  return invoke<Bilan>("proteger", { reglages, canal });
+}
+
+export const surFichiers = (action: (f: Fichier[]) => void) =>
+  listen<Fichier[]>("fichiers", (e) => action(e.payload));
+export const surSurvol = (action: (survol: boolean) => void) =>
+  listen<boolean>("survol", (e) => action(e.payload));
+
+/** Texte à afficher pour une erreur, attendue ou non. */
+export function lireErreur(erreur: unknown): string {
+  const message = erreur as Partial<Message> | null;
+  return typeof message?.texte === "string" ? message.texte : "Une erreur inattendue est survenue.";
+}
