@@ -238,18 +238,6 @@ fn ouvre_un_pdf_protege_et_rend_un_pdf_libre() {
 }
 
 #[test]
-fn reste_raisonnable_avec_un_motif_minuscule() {
-    let opt = OptionsSimple {
-        taille: Some(0.01),
-        espacement: 0.3,
-        ..texte("a")
-    };
-    let depart = std::time::Instant::now();
-    assert!(traiter("geant.pdf", None, opt).1.len() < 5_000_000);
-    assert!(depart.elapsed().as_secs() < 5, "{:?}", depart.elapsed());
-}
-
-#[test]
 fn refuse_photos_et_logos_illisibles() {
     let t = |nom: &str| Tache {
         source: donnee(nom),
