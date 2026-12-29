@@ -21,6 +21,17 @@ pub struct Tache {
     pub graine: u64,
 }
 
+impl Tache {
+    /// Tâche sans mot de passe, avec une graine au hasard.
+    pub fn nouvelle(source: PathBuf) -> Self {
+        Self {
+            source,
+            mot_de_passe: None,
+            graine: rand::random(),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Evenement {
     Debut { index: usize, pages: u32 },

@@ -1,0 +1,17 @@
+[package]
+name = "filigrane-cli"
+description = "Filigrane en ligne de commande"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "filigrane"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4.6.10", features = ["derive"] }
+filigrane-core = { path = "../filigrane-core" }
+
+[dev-dependencies]
+tempfile = "3.27.0"

@@ -18,6 +18,18 @@ pub struct Moteur {
 }
 
 impl Moteur {
+    /// Charge la `pdfium.dll` livrée à côté du programme.
+    ///
+    /// En développement seulement, `PDFIUM_DIR` peut désigner un autre dossier.
+    pub fn installe() -> Result<Self, Erreur> {
+        #[cfg(debug_assertions)]
+        if let Some(dossier) = std::env::var_os("PDFIUM_DIR") {
+            return Self::charger(Path::new(&dossier));
+        }
+        let programme = std::env::current_exe()?;
+        Self::charger(programme.parent().unwrap_or(Path::new(".")))
+    }
+
     /// Charge `pdfium.dll` depuis ce dossier précis, jamais depuis le PATH.
     pub fn charger(dossier_dll: &Path) -> Result<Self, Erreur> {
         let dll = absolute(dossier_dll)?.join(Pdfium::pdfium_platform_library_name());
