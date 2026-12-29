@@ -11,7 +11,7 @@ Ce n'est pas un outil officiel. Le rendu reprend la méthode publiée par
 ## Installer
 
 1. Télécharge le fichier `Filigrane_…-setup.exe` depuis la page
-   [Releases](https://github.com/Agarfield2/filigrane-App/releases).
+   [Releases](https://github.com/Agarfield2/App-Filigrane/releases).
 2. Ouvre-le et suis les étapes. Aucun droit administrateur n'est nécessaire.
 
 Il faut Windows 10 ou 11 en 64 bits.
