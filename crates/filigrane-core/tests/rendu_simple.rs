@@ -337,3 +337,35 @@ fn couvre_la_page_malgre_une_decoupe_ouverte() {
         }
     }
 }
+
+/// Une page illisible ne doit pas laisser les suivantes sans filigrane.
+#[test]
+fn refuse_un_pdf_dont_une_page_est_illisible() {
+    let brut = String::from_utf8(pdf_brut(&["", "", ""])).unwrap();
+    for page in ["4 0 R ", "6 0 R ", "8 0 R "] {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("abime.pdf");
+        // Même longueur : la table des objets reste juste
+        let abime = brut.replacen(page, "null  ", 1);
+        assert_ne!(abime, brut);
+        std::fs::write(&source, abime).unwrap();
+
+        let mut echecs = Vec::new();
+        let bilan = traiter_lot(
+            moteur(),
+            &[Tache::nouvelle(source)],
+            &Style::Simple(texte("COPIE")),
+            None,
+            &AtomicBool::new(false),
+            &mut |e| {
+                if let Evenement::Echec { erreur, .. } = e {
+                    echecs.push(erreur);
+                }
+            },
+        )
+        .unwrap();
+        assert_eq!((bilan.reussis, bilan.echecs), (0, 1), "page {page}");
+        assert!(matches!(echecs[..], [Erreur::PdfIllisible]), "{echecs:?}");
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
+    }
+}

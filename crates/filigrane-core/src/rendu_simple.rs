@@ -2,7 +2,7 @@
 //!
 //! Le motif est rangé une seule fois dans le document, puis rappelé partout où
 //! il apparaît. `pdfium-render` n'offre ce partage que par ses liaisons de bas
-//! niveau : tout le code `unsafe` du projet est dans ce fichier.
+//! niveau : tout le code `unsafe` lié à PDFium est dans ce fichier.
 
 use std::collections::HashMap;
 use std::ffi::{c_int, c_ulong, c_void};
@@ -186,7 +186,12 @@ fn mesurer(doc: &PdfDocument) -> Result<Vec<Page>, Erreur> {
             placement: tourner(angle, dx + x, dy + y),
         })
     };
-    doc.pages().iter().map(mesurer_page).collect()
+    // Pas `iter()` : il s'arrête sans erreur à la première page illisible, et les
+    // suivantes resteraient sans filigrane
+    let pages = doc.pages();
+    (0..pages.len())
+        .map(|i| mesurer_page(pages.get(i).map_err(|_| Erreur::PdfIllisible)?))
+        .collect()
 }
 
 /// Rotation dans le sens inverse des aiguilles d'une montre, puis déplacement.
