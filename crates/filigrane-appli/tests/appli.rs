@@ -332,3 +332,19 @@ fn une_fenetre_rechargee_oublie_les_chemins_choisis() {
     );
     assert!(d.path().join("a_filigrane.pdf").exists());
 }
+
+#[test]
+fn le_dessin_ne_depend_que_du_document() {
+    let (_d, chemins) = dossier(&[("a4.pdf", "a.pdf"), ("a4.pdf", "b.pdf")]);
+    // Même page à l'écran, mais un autre fichier
+    let mut autre = std::fs::read(&chemins[1]).unwrap();
+    autre.push(b'\n');
+    std::fs::write(&chemins[1], autre).unwrap();
+    let voir = |chemin: &PathBuf| {
+        let s = Session::nouvelle(moteur());
+        let id = s.ajouter(std::slice::from_ref(chemin))[0].id;
+        s.apercu(id, 0, &reglages()).unwrap()
+    };
+    assert!(voir(&chemins[0]) == voir(&chemins[0]));
+    assert!(voir(&chemins[0]) != voir(&chemins[1]));
+}

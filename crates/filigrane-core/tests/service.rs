@@ -203,3 +203,22 @@ fn l_apercu_annonce_le_resultat() {
         assert!(ecart < 2.0, "page {page} : {ecart:.2}");
     }
 }
+
+/// Des lignes déplacées d'une copie à l'autre permettraient d'effacer le
+/// filigrane en combinant les copies.
+#[test]
+fn un_meme_document_garde_le_meme_dessin() {
+    let d = tempfile::tempdir().unwrap();
+    let copie = d.path().join("autre nom.pdf");
+    std::fs::copy(donnee("a4.pdf"), &copie).unwrap();
+    let style = Style::Etat(OptionsEtat::nouveau("COPIE"));
+    let voir = |source| apercu(moteur(), &Tache::nouvelle(source), 0, &style, 72).unwrap();
+    assert!(voir(donnee("a4.pdf")) == voir(copie));
+}
+
+#[test]
+fn deux_documents_ont_des_dessins_differents() {
+    let graine = |nom| Tache::nouvelle(donnee(nom)).graine;
+    assert_ne!(graine("a4.pdf"), graine("melange.pdf"));
+    assert_ne!(graine("a4.pdf"), graine("pivote.pdf"));
+}

@@ -22,14 +22,26 @@ pub struct Tache {
 }
 
 impl Tache {
-    /// Tâche sans mot de passe, avec une graine au hasard.
+    /// Tâche sans mot de passe, avec une graine tirée du contenu du fichier.
+    ///
+    /// Deux copies du même document ont ainsi leurs lignes au même endroit : les
+    /// combiner ne révèle pas ce qu'elles cachent.
     pub fn nouvelle(source: PathBuf) -> Self {
+        // Un fichier illisible sera signalé à l'ouverture
+        let graine = std::fs::read(&source).map_or(0, |octets| empreinte(&octets));
         Self {
             source,
             mot_de_passe: None,
-            graine: rand::random(),
+            graine,
         }
     }
+}
+
+/// FNV-1a. Contrairement au hachage de Rust, son résultat ne changera jamais.
+fn empreinte(octets: &[u8]) -> u64 {
+    octets.iter().fold(0xcbf2_9ce4_8422_2325, |h, o| {
+        (h ^ u64::from(*o)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 #[derive(Debug)]

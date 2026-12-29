@@ -168,7 +168,7 @@ impl Session {
             etat: EtatFichier::Pret,
             message: None,
         };
-        let graine = Tache::nouvelle(PathBuf::new()).graine;
+        let graine = Tache::nouvelle(source.clone()).graine;
         let mut fichier = Fichier {
             vu,
             source,
