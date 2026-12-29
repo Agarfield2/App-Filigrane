@@ -6,6 +6,7 @@ use std::ops::Add;
 
 use ab_glyph::ScaleFont;
 use image::RgbImage;
+use rayon::prelude::*;
 
 use crate::document::A4;
 use crate::police::{normaliser_texte, Police};
@@ -104,6 +105,18 @@ impl Calque {
         reduit
     }
 
+    /// Pour chaque rangée, y a-t-il de la couleur à moins de `portee` rangées ?
+    fn rangees_occupees(&self, portee: usize) -> Vec<bool> {
+        let mut proches = vec![false; self.cote];
+        for (y, rangee) in self.px.chunks_exact(self.cote).enumerate() {
+            if rangee.iter().any(|p| *p != [0; 4]) {
+                let fin = (y + portee + 1).min(self.cote);
+                proches[y.saturating_sub(portee)..fin].fill(true);
+            }
+        }
+        proches
+    }
+
     fn flouter(&self, sigma: f32) -> Self {
         let rayon = (sigma * 3.0).ceil() as isize;
         let noyau: Vec<f32> = (-rayon..=rayon)
@@ -166,27 +179,51 @@ pub fn filigraner(
     let marge_y = ((cote - hauteur as usize) / 2) as f32;
     let centre = diag / 2.0;
 
+    // Rien à dessiner loin d'une ligne : la page y reste telle quelle
+    let portee = amplitude.ceil() as usize + 2;
+    let texte_proche = lignes.rangees_occupees(portee);
+    let halo_proche = halo.rangees_occupees(1);
+    let rangee = |y: f32, cote: usize| (y.max(0.0) as usize).min(cote - 1);
+    let f = facteur as f32;
+
     let mut resultat = page.clone();
-    for (px, py, pixel) in resultat.enumerate_pixels_mut() {
-        // Position avant rotation, en centres de pixels
-        let dx = px as f32 + marge_x + 0.5 - centre;
-        let dy = py as f32 + marge_y + 0.5 - centre;
-        let x = cos * dx - sin * dy + centre - 0.5;
-        let y = sin * dx + cos * dy + centre - 0.5;
+    let octets_ligne = largeur as usize * 3;
+    let lignes_page = resultat.par_chunks_mut(octets_ligne).enumerate();
+    lignes_page.for_each(|(py, ligne)| {
+        for (px, pixel) in ligne.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            // Position avant rotation, en centres de pixels
+            let dx = px as f32 + marge_x + 0.5 - centre;
+            let dy = py as f32 + marge_y + 0.5 - centre;
+            let y = sin * dx + cos * dy + centre - 0.5;
+            let y_halo = (y + 0.5) / f - 0.5;
+            let avec_texte = texte_proche[rangee(y, lignes.cote)];
+            let avec_halo = halo_proche[rangee(y_halo, halo.cote)];
+            if !avec_texte && !avec_halo {
+                continue;
+            }
+            let x = cos * dx - sin * dy + centre - 0.5;
 
-        // L'ondulation gêne l'effacement automatique
-        let vague = (x * 12.0 / diag).sin().powi(2);
-        let texte = lignes.lire(x, y + amplitude * (y * 8.0 / diag).sin() * vague);
-        let f = facteur as f32;
-        let flou = halo.lire((x + 0.5) / f - 0.5, (y + 0.5) / f - 0.5);
+            // L'ondulation gêne l'effacement automatique
+            let texte = if avec_texte {
+                let vague = (x * 12.0 / diag).sin().powi(2);
+                lignes.lire(x, y + amplitude * (y * 8.0 / diag).sin() * vague)
+            } else {
+                [0.0; 4]
+            };
+            let flou = if avec_halo {
+                halo.lire((x + 0.5) / f - 0.5, y_halo)
+            } else {
+                [0.0; 4]
+            };
 
-        let reste_halo = 1.0 - flou[3] / 255.0;
-        let reste_page = (1.0 - texte[3] / 255.0) * reste_halo;
-        for c in 0..3 {
-            let valeur = flou[c] + texte[c] * reste_halo + f32::from(pixel[c]) * reste_page;
-            pixel[c] = valeur.round().clamp(0.0, 255.0) as u8;
+            let reste_halo = 1.0 - flou[3] / 255.0;
+            let reste_page = (1.0 - texte[3] / 255.0) * reste_halo;
+            for c in 0..3 {
+                let valeur = flou[c] + texte[c] * reste_halo + f32::from(pixel[c]) * reste_page;
+                pixel[c] = valeur.round().clamp(0.0, 255.0) as u8;
+            }
         }
-    }
+    });
     Ok(resultat)
 }
 
