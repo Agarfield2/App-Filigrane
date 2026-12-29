@@ -2,14 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commandes;
-mod memoire;
 
 use filigrane_appli::Session;
-use filigrane_core::Moteur;
+use filigrane_core::{plafonner_memoire, Moteur};
 use tauri::{DragDropEvent, Emitter, Manager, WindowEvent};
 
 fn main() {
-    memoire::plafonner();
+    plafonner_memoire();
 
     // Le moteur vit autant que le programme. S'il manque, l'interface l'explique.
     let session = Moteur::installe()

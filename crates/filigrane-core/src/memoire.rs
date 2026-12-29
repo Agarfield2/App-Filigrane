@@ -1,5 +1,5 @@
 //! Un PDF piégé peut réclamer toute la mémoire du PC. Avec un plafond, Windows
-//! arrête l'application au lieu de laisser l'ordinateur se bloquer.
+//! arrête le programme au lieu de laisser l'ordinateur se bloquer.
 
 use std::ffi::c_void;
 use std::mem::size_of_val;
@@ -13,8 +13,8 @@ use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
 const PLAFOND: usize = 4 << 30;
 
-/// Sans effet si Windows refuse : l'application marche alors comme avant.
-pub fn plafonner() {
+/// Sans effet si Windows refuse : le programme marche alors comme avant.
+pub fn plafonner_memoire() {
     // SAFETY : la structure est valide pendant l'appel et sa taille est exacte.
     // Le groupe reste ouvert exprès : il doit durer autant que le programme.
     unsafe {

@@ -63,6 +63,8 @@ enum ChoixStyle {
 }
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    plafonner_memoire();
     match executer(Arguments::parse()) {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::from(1),

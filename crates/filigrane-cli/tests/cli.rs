@@ -186,3 +186,28 @@ fn une_mauvaise_utilisation_donne_le_code_2() {
     }
     assert_eq!(fichiers(d.path()), ["a.pdf", "b.txt"]);
 }
+
+/// Le fichier est refusé avant d'être chargé, et le suivant est quand même traité.
+#[test]
+#[cfg(windows)]
+fn la_memoire_est_plafonnee() {
+    let d = dossier(&[("a4.pdf", "b.pdf")]);
+    let chemin = d.path().join("a.pdf");
+    let enorme = std::fs::File::create(&chemin).unwrap();
+    // Fichier creux : 5 Go annoncés, aucune place prise sur le disque
+    let creux = Command::new("fsutil")
+        .args(["sparse", "setflag"])
+        .arg(&chemin)
+        .output()
+        .unwrap();
+    assert!(creux.status.success(), "{}", texte(&creux));
+    enorme.set_len(5 << 30).unwrap();
+    let o = lancer(&[d.path().to_str().unwrap(), "-t", "COPIE"]);
+    assert_eq!(o.status.code(), Some(1), "{}", texte(&o));
+    assert!(
+        texte(&o).contains("a.pdf : accès au fichier impossible"),
+        "{}",
+        texte(&o)
+    );
+    assert!(d.path().join("b_filigrane.pdf").exists());
+}
