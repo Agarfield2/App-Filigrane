@@ -10,7 +10,10 @@
   <body>
     <header id="depot">
       <p><strong>Dépose tes PDF et photos ici</strong><span>Rien ne quitte ton ordinateur.</span></p>
-      <button type="button" id="parcourir">Parcourir…</button>
+      <div>
+        <button type="button" id="a-propos" class="discret">À propos</button>
+        <button type="button" id="parcourir">Parcourir…</button>
+      </div>
     </header>
 
     <main>
@@ -117,5 +120,17 @@
         <button type="submit" id="proteger" class="principal">Protéger</button>
       </div>
     </form>
+
+    <dialog id="infos" aria-labelledby="titre-infos">
+      <h1 id="titre-infos">Filigrane 0.1.0</h1>
+      <p>Application gratuite, sous licence MIT. Tout le traitement se fait sur ton ordinateur.</p>
+      <p><strong>Ce n'est pas un outil officiel.</strong> Le rendu reprend la méthode publiée par
+        DossierFacile (MTES-MCT, licence MIT).</p>
+      <p>Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.</p>
+      <div class="boutons">
+        <button type="button" id="licences">Licences des composants</button>
+        <button type="button" id="fermer" class="principal">Fermer</button>
+      </div>
+    </dialog>
   </body>
 </html>

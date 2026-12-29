@@ -30,6 +30,7 @@ export const apercu = (id: number, page: number, reglages: Reglages) =>
   invoke<ArrayBuffer>("apercu", { id, page, reglages });
 export const annuler = () => invoke<void>("annuler");
 export const ouvrirDossier = () => invoke<void>("ouvrir_dossier");
+export const voirLicences = () => invoke<void>("voir_licences");
 export const enregistrerApparence = (apparence: Apparence) =>
   invoke<void>("enregistrer_apparence", { apparence });
 

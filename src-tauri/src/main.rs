@@ -49,6 +49,7 @@ fn main() {
             commandes::annuler,
             commandes::ouvrir_dossier,
             commandes::enregistrer_apparence,
+            commandes::voir_licences,
         ])
         .run(tauri::generate_context!())
         .expect("la fenêtre n'a pas pu s'ouvrir");

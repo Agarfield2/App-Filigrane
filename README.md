@@ -1,173 +1,94 @@
 # Filigrane
 
-Script Python qui ajoute un filigrane sur des PDF et des photos (JPG, PNG).
-Le style par défaut s'inspire de FiligraneFacile, le service public français.
-Ce n'est pas un outil officiel.
+Application Windows gratuite qui ajoute un filigrane sur tes PDF et tes photos
+avant de les envoyer : pièce d'identité, justificatif, dossier de location…
 
-Tout se passe sur ton ordinateur : aucun document n'est envoyé en ligne.
+**Tout se passe sur ton ordinateur. Aucun document n'est envoyé en ligne.**
 
-## Contenu du dossier
+Ce n'est pas un outil officiel. Le rendu reprend la méthode publiée par
+[DossierFacile](https://github.com/MTES-MCT/DossierFacile-Backend), un service public français.
 
-| Fichier | Rôle |
-|---|---|
-| `filigrane.py` | le script |
-| `requirements.txt` | la liste des modules à installer |
-| `README.md` | cette documentation |
+## Installer
 
-## 1. Installation (une seule fois)
+1. Télécharge le fichier `Filigrane_…-setup.exe` depuis la page
+   [Releases](https://github.com/Agarfield2/filigrane-App/releases).
+2. Ouvre-le et suis les étapes. Aucun droit administrateur n'est nécessaire.
 
-Ouvre PowerShell et colle ce bloc :
+Il faut Windows 10 ou 11 en 64 bits.
 
-```powershell
-winget install -e --id Python.Python.3.13 --accept-source-agreements --accept-package-agreements
-$env:Path = [Environment]::GetEnvironmentVariable("Path","Machine") + ";" + [Environment]::GetEnvironmentVariable("Path","User")
-cd C:\chemin\vers\filigrane
-py -m pip install -r requirements.txt
-```
+**Windows affiche « Windows a protégé votre ordinateur » ?** L'application n'est pas
+signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
+*Informations complémentaires* et *Exécuter quand même*.
 
-Si `py --version` affiche déjà un numéro (3.10 ou plus), saute les deux premières lignes.
+## Utiliser
 
-## 2. Utilisation
+1. Dépose tes fichiers ou un dossier dans la fenêtre.
+2. Indique le destinataire et le motif. La date du jour s'ajoute toute seule.
+3. Contrôle l'aperçu, puis clique sur **Protéger**.
 
-### Le plus simple
+Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
+L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 
-```powershell
-cd C:\chemin\vers\filigrane
-py filigrane.py
-```
-
-Le script demande le fichier, puis le texte du filigrane.
-Astuce : tu peux glisser le fichier dans la fenêtre PowerShell pour écrire son chemin.
-
-### En une ligne
-
-```powershell
-py filigrane.py carte.pdf -t "Location appartement - agence Dupont"
-```
-
-Si le chemin contient des espaces, mets-le entre guillemets :
-
-```powershell
-py filigrane.py "C:\Documents\ma carte.pdf" -t "Dossier de location"
-```
-
-### Tout un dossier
-
-```powershell
-py filigrane.py mon_dossier -t "Dossier de location" -o sortie
-```
-
-Les sous-dossiers ne sont pas traités.
-
-### Où est le résultat ?
-
-À côté de l'original, avec `_filigrane` à la fin : `carte.pdf` donne `carte_filigrane.pdf`.
-Une photo donne aussi un PDF. L'option `-o` permet de choisir un autre dossier.
-
-- L'original n'est pas modifié.
-- Si tu relances le script, le résultat précédent est remplacé.
-- Si un dossier contient `carte.pdf` et `carte.jpg`, tu obtiens `carte_pdf_filigrane.pdf`
-  et `carte_jpg_filigrane.pdf`.
-
-### Quel texte mettre ?
-
-Indique le destinataire, la raison et la date, par exemple :
-`Location appartement - agence Dupont - décembre 2026`.
-Une copie qui circule est alors plus difficile à réutiliser.
-
-## 3. Les deux styles
-
-| | `etat` (par défaut) | `simple` |
+| | Pièce d'identité, justificatif | Document interne |
 |---|---|---|
-| Aspect | lignes ondulées en couleurs, halo flou | texte droit, noir, petit et répété |
-| Page | aplatie en image | reste un PDF normal |
+| Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |
-| Auteur, pièces jointes, texte caché | absents du résultat | **conservés** |
+| Auteur, pièces jointes, texte caché | retirés | **conservés** |
 | Retirer le filigrane | difficile | facile |
-| Photos JPG et PNG | oui | non |
-| Pour | pièces d'identité, justificatifs | brouillons, documents internes |
 
-`--image`, `--unique` et `--dessous` passent automatiquement au style simple.
+## Vie privée
 
-## 4. Options
+- L'application n'envoie rien et ne contient ni compte, ni publicité, ni statistiques.
+- Seuls les réglages d'aspect sont retenus. Le destinataire, le motif et les mots de
+  passe ne sont jamais enregistrés.
+- L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. S'il
+  manque, l'installateur le télécharge chez Microsoft.
+- Si ton dossier est synchronisé (OneDrive, Google Drive…), ce service met lui-même
+  tes fichiers en ligne.
 
-| Option | Effet | Par défaut |
-|---|---|---|
-| `-t`, `--texte` | texte du filigrane | demandé au lancement |
-| `-o`, `--sortie` | dossier de sortie | à côté de l'original |
-| `--style` | `etat` ou `simple` | `etat` |
-| `--opacite` | de 0 (exclu) à 1 ; plus haut = plus foncé | etat : environ 0.55 ; simple : 1 ; `--image` et `--unique` : 0.2 |
-| `--taille` | taille du texte, ou largeur de l'image, en points | etat : 13.5 ; simple : 8 |
-| `--espacement` | 0.5 = plus serré, 1.5 = plus aéré (minimum 0.3) | 1 |
-| `--angle` | inclinaison en degrés | etat : 25 ; simple : 45 |
-| `--couleur` | une seule couleur, ex. `"#0000cc"` | etat : plusieurs ; simple : noir |
-| `--police` | fichier de police `.ttf` | Arial ou équivalent |
-| `--gris` | style etat : tout en gris foncé | non |
-| `--dpi` | style etat : finesse, de 50 à 400 | 200 |
-| `--unique` | style simple : un seul grand texte au centre | non |
-| `--image` | style simple : un logo à la place du texte | non |
-| `--dessous` | style simple : derrière le contenu | non |
+## Limites
 
-`py filigrane.py -h` affiche aussi cette liste.
+- Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.
+- Il peut recouvrir un QR code : vérifie qu'il se scanne encore.
+- Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
+- L'arabe, l'hébreu et les emojis ne peuvent pas servir de texte de filigrane.
 
-## 5. Exemples
+## Développer
 
-```powershell
-# Lignes plus serrées et plus petites
-py filigrane.py carte.pdf -t "Dossier de location" --espacement 0.5 --taille 10
+Le moteur est en Rust, la fenêtre utilise [Tauri](https://tauri.app).
 
-# Couleurs plus vives
-py filigrane.py carte.pdf -t "Dossier de location" --opacite 0.9
-
-# Tout en bleu
-py filigrane.py carte.pdf -t "Dossier de location" --couleur "#0000cc"
-
-# Petit texte noir répété
-py filigrane.py contrat.pdf -t "COPIE" --style simple
-
-# Un grand mot au centre
-py filigrane.py contrat.pdf -t "BROUILLON" --unique
-
-# Un logo
-py filigrane.py contrat.pdf --image logo.png
-```
-
-## 6. Sécurité et vie privée
-
-- **Rien n'est envoyé en ligne.** Internet sert seulement à installer Python et les modules.
-- **Dossiers synchronisés :** si le dossier est synchronisé par OneDrive, Google Drive ou
-  Dropbox, c'est ce service qui met les fichiers en ligne.
-- **Photos :** les informations cachées (lieu, appareil, date) ne sont pas recopiées.
-- **Limite :** un filigrane décourage la réutilisation, mais ne la rend pas impossible.
-
-Mets les modules à jour de temps en temps :
-
-```powershell
-py -m pip install --upgrade -r requirements.txt
-```
-
-## 7. Limites
-
-- Un PDF qui demande un mot de passe à l'ouverture est signalé et ignoré.
-- Le filigrane peut recouvrir un QR code : vérifie qu'il se scanne encore.
-- Le style `etat` donne des fichiers plus lourds (environ 0,7 Mo par page dans les tests).
-  Pour les alléger : `--dpi 150`.
-- Avec un PDF scanné, `--dessous` cache le filigrane derrière l'image de la page.
-
-## 8. En cas de problème
-
-| Message | Solution |
+| Dossier | Rôle |
 |---|---|
-| `py` n'est pas reconnu | ferme puis rouvre PowerShell ; sinon, refais l'installation |
-| `Module manquant : ...` | `py -m pip install -r requirements.txt` |
-| `Introuvable : ...` | vérifie le nom et le dossier ; guillemets si le chemin a des espaces |
-| `Format non pris en charge` | utilise un PDF, JPG ou PNG ; le style simple n'accepte que les PDF |
-| `PDF protégé par un mot de passe` | enregistre d'abord une copie sans mot de passe |
-| `Permission denied` | ferme le PDF résultat s'il est ouvert, puis relance |
+| `crates/filigrane-core` | moteur : lecture, rendu, écriture |
+| `crates/filigrane-appli` | logique de l'application, sans fenêtre |
+| `crates/filigrane-cli` | ligne de commande |
+| `src-tauri`, `ui` | fenêtre et interface |
+| `reference` | script Python d'origine et images de comparaison |
 
-## Origine
+Il faut [Rust](https://rustup.rs) et Node.js 22, puis :
 
-Le rendu du style `etat` est réécrit en Python d'après le code public de l'État,
-[MTES-MCT/DossierFacile-Backend](https://github.com/MTES-MCT/DossierFacile-Backend)
-(licence MIT, Copyright (c) 2022 Ministères de la Transition écologique
-& de la Cohésion des territoires).
+```powershell
+powershell -ExecutionPolicy Bypass -File outils\pdfium.ps1   # PDFium, version vérifiée
+npm install
+npm run build
+node outils\licences.mjs      # liste des licences, incluse dans l'application
+npm run tauri dev             # lancer l'application
+cargo test --workspace        # tests du moteur
+npm test                      # tests de l'interface
+npm run tauri build           # créer l'installateur
+```
+
+En ligne de commande :
+
+```powershell
+$env:PDFIUM_DIR = "vendor\pdfium"
+cargo run -p filigrane-cli -- carte.pdf -t "Location - Agence Dupont"
+cargo run -p filigrane-cli -- --help
+```
+
+Avec la version GNU de Rust, il faut un GCC récent (MSYS2) en tête du PATH.
+
+## Licence
+
+[MIT](LICENSE). Les composants utilisés gardent leur propre licence : voir *À propos*,
+puis *Licences des composants*, dans l'application.

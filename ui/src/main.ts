@@ -317,6 +317,9 @@ $("annuler").addEventListener("click", () => tenter(async () => {
   await api.annuler();
 }));
 $("ouvrir").addEventListener("click", () => tenter(api.ouvrirDossier));
+$("a-propos").addEventListener("click", () => $<HTMLDialogElement>("infos").showModal());
+$("fermer").addEventListener("click", () => $<HTMLDialogElement>("infos").close());
+$("licences").addEventListener("click", () => tenter(api.voirLicences));
 $("precedente").addEventListener("click", () => selectionner(actif, page - 1));
 $("suivante").addEventListener("click", () => selectionner(actif, page + 1));
 document.querySelectorAll<HTMLElement>("[data-choisir]").forEach((bouton) => {

@@ -199,3 +199,16 @@ pub fn enregistrer_apparence(app: AppHandle, apparence: Apparence) {
         let _ = enregistrer_preferences(&fichier, &apparence);
     }
 }
+
+#[tauri::command]
+pub fn voir_licences(app: AppHandle) -> Reponse<()> {
+    let echec = || Message::nouveau("acces", "Le fichier des licences n'a pas pu être ouvert.");
+    let fichier = app
+        .path()
+        .resource_dir()
+        .map_err(|_| echec())?
+        .join("LICENCES-TIERCES.txt");
+    app.opener()
+        .open_path(fichier.to_string_lossy(), None::<&str>)
+        .map_err(|_| echec())
+}

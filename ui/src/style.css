@@ -110,3 +110,12 @@ summary { cursor: pointer; color: var(--bleu); width: max-content; }
 #etat { flex: 1; text-align: right; }
 #etat.erreur { color: var(--rouge); }
 progress { width: 150px; accent-color: var(--bleu); }
+
+dialog {
+  max-width: 460px; padding: 22px; border: 1px solid var(--trait); border-radius: 12px;
+  background: var(--carte); color: var(--texte);
+}
+dialog::backdrop { background: #0007; }
+dialog p { margin-top: 10px; }
+.boutons { display: flex; justify-content: space-between; gap: 12px; margin-top: 20px; }
+.boutons .principal { min-height: 32px; padding: 4px 20px; }
