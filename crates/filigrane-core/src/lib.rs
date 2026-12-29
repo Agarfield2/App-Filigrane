@@ -7,6 +7,7 @@ mod options;
 mod parametres;
 mod police;
 mod rendu_etat;
+mod service;
 
 pub use document::{Document, Moteur, PageImage};
 pub use ecriture::{assembler_pdf, enregistrer, PageJpeg};
@@ -15,3 +16,4 @@ pub use options::{composer_texte, Couleur, Motif, OptionsEtat, OptionsSimple, St
 pub use parametres::ParametresRendu;
 pub use police::{normaliser_texte, Police};
 pub use rendu_etat::filigraner;
+pub use service::{apercu, traiter_lot, Bilan, Evenement, Tache};

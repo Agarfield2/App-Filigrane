@@ -1,0 +1,213 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use image::codecs::jpeg::JpegEncoder;
+use image::RgbImage;
+use rayon::prelude::*;
+
+use crate::{
+    assembler_pdf, enregistrer, filigraner, normaliser_texte, Document, Erreur, Moteur, Motif,
+    OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style,
+};
+
+/// Pages en mémoire et calculées en même temps.
+const PAGES_PARALLELES: u32 = 4;
+const QUALITE_JPEG: u8 = 90;
+
+pub struct Tache {
+    pub source: PathBuf,
+    pub mot_de_passe: Option<String>,
+    /// La même graine donne le même dessin dans l'aperçu et le résultat.
+    pub graine: u64,
+}
+
+#[derive(Debug)]
+pub enum Evenement {
+    Debut { index: usize, pages: u32 },
+    Page { index: usize, page: u32 },
+    Fini { index: usize, sortie: PathBuf },
+    Echec { index: usize, erreur: Erreur },
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct Bilan {
+    pub reussis: usize,
+    pub echecs: usize,
+    pub annule: bool,
+}
+
+/// Traite les fichiers l'un après l'autre ; un échec n'arrête pas les suivants.
+///
+/// `sortie` : dossier des résultats, ou `None` pour les mettre à côté des originaux.
+/// Seul un réglage invalide fait échouer le lot entier.
+pub fn traiter_lot(
+    moteur: &Moteur,
+    taches: &[Tache],
+    style: &Style,
+    sortie: Option<&Path>,
+    annuler: &AtomicBool,
+    signaler: &mut dyn FnMut(Evenement),
+) -> Result<Bilan, Erreur> {
+    let police = preparer(style)?;
+    let fils = rayon::ThreadPoolBuilder::new()
+        .num_threads(PAGES_PARALLELES as usize)
+        .build()
+        .map_err(std::io::Error::other)?;
+
+    let mut bilan = Bilan::default();
+    for (index, tache) in taches.iter().enumerate() {
+        let resultat = match style {
+            Style::Etat(opt) => {
+                aplatir(moteur, tache, opt, &police, &fils, annuler, index, signaler)
+            }
+            Style::Simple(_) => Err(Erreur::FormatNonPrisEnCharge),
+        }
+        .and_then(|pdf| {
+            if annuler.load(Ordering::Relaxed) {
+                return Err(Erreur::Annule);
+            }
+            let dossier = sortie.or(tache.source.parent()).unwrap_or(Path::new("."));
+            enregistrer(&pdf, dossier, &nom_sortie(taches, index))
+        });
+        match resultat {
+            Ok(sortie) => {
+                bilan.reussis += 1;
+                signaler(Evenement::Fini { index, sortie });
+            }
+            Err(Erreur::Annule) => {
+                bilan.annule = true;
+                break;
+            }
+            Err(erreur) => {
+                bilan.echecs += 1;
+                signaler(Evenement::Echec { index, erreur });
+            }
+        }
+    }
+    Ok(bilan)
+}
+
+/// Page filigranée telle qu'elle sera dans le résultat, à la finesse demandée.
+pub fn apercu(
+    moteur: &Moteur,
+    tache: &Tache,
+    page: u32,
+    style: &Style,
+    dpi: u16,
+) -> Result<RgbImage, Erreur> {
+    let police = preparer(style)?;
+    match style {
+        Style::Etat(opt) => {
+            let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
+            let image = doc.rendre_page(page, dpi)?.image;
+            Ok(filigraner(
+                &image,
+                opt,
+                &ParametresRendu::tirer(tache.graine, page),
+                &police,
+            ))
+        }
+        Style::Simple(_) => Err(Erreur::FormatNonPrisEnCharge),
+    }
+}
+
+/// Vérifie les réglages et charge la police, avant de toucher aux fichiers.
+fn preparer(style: &Style) -> Result<Police, Erreur> {
+    style.valider()?;
+    let (chemin, texte) = match style {
+        Style::Etat(o) => (&o.police, Some(&o.texte)),
+        Style::Simple(o) => match &o.motif {
+            Motif::Texte(t) => (&o.police, Some(t)),
+            Motif::Logo(_) => (&None, None),
+        },
+    };
+    let police = Police::choisir(chemin.as_deref())?;
+    if let Some(texte) = texte {
+        police.verifier(&normaliser_texte(texte))?;
+    }
+    Ok(police)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn aplatir(
+    moteur: &Moteur,
+    tache: &Tache,
+    opt: &OptionsEtat,
+    police: &Police,
+    fils: &rayon::ThreadPool,
+    annuler: &AtomicBool,
+    index: usize,
+    signaler: &mut dyn FnMut(Evenement),
+) -> Result<Vec<u8>, Erreur> {
+    let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
+    let total = doc.nombre_pages();
+    signaler(Evenement::Debut {
+        index,
+        pages: total,
+    });
+
+    let mut finies = Vec::with_capacity(total as usize);
+    for debut in (0..total).step_by(PAGES_PARALLELES as usize) {
+        let mut groupe = Vec::new();
+        for page in debut..total.min(debut + PAGES_PARALLELES) {
+            if annuler.load(Ordering::Relaxed) {
+                return Err(Erreur::Annule);
+            }
+            groupe.push((page, doc.rendre_page(page, opt.dpi)?));
+        }
+        let calculees: Result<Vec<_>, _> = fils.install(|| {
+            groupe
+                .into_par_iter()
+                .map(|(page, image)| {
+                    let p = ParametresRendu::tirer(tache.graine, page);
+                    compresser(PageImage {
+                        image: filigraner(&image.image, opt, &p, police),
+                        ..image
+                    })
+                })
+                .collect()
+        });
+        for page in calculees? {
+            signaler(Evenement::Page {
+                index,
+                page: finies.len() as u32,
+            });
+            finies.push(page);
+        }
+    }
+    if annuler.load(Ordering::Relaxed) {
+        return Err(Erreur::Annule);
+    }
+    assembler_pdf(moteur, &finies)
+}
+
+fn compresser(page: PageImage) -> Result<PageJpeg, Erreur> {
+    let mut octets = Vec::new();
+    JpegEncoder::new_with_quality(&mut octets, QUALITE_JPEG)
+        .encode_image(&page.image)
+        .map_err(std::io::Error::other)?;
+    Ok(PageJpeg {
+        octets,
+        largeur_pt: page.largeur_pt,
+        hauteur_pt: page.hauteur_pt,
+    })
+}
+
+/// `carte.pdf` donne `carte_filigrane` ; avec `carte.jpg` dans le même lot,
+/// `carte_pdf_filigrane` et `carte_jpg_filigrane`.
+fn nom_sortie(taches: &[Tache], index: usize) -> String {
+    let decouper = |t: &Tache| {
+        let partie =
+            |p: Option<&std::ffi::OsStr>| p.unwrap_or_default().to_string_lossy().into_owned();
+        (partie(t.source.file_stem()), partie(t.source.extension()))
+    };
+    let (nom, extension) = decouper(&taches[index]);
+    let ambigu = taches.iter().map(decouper).any(|(n, e)| {
+        n.to_lowercase() == nom.to_lowercase() && e.to_lowercase() != extension.to_lowercase()
+    });
+    if ambigu {
+        format!("{nom}_{extension}_filigrane")
+    } else {
+        format!("{nom}_filigrane")
+    }
+}
