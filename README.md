@@ -22,14 +22,15 @@ signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
 
 ## Utiliser
 
-1. Dépose tes fichiers ou un dossier dans la fenêtre.
-2. Indique le destinataire et le motif. La date du jour s'ajoute toute seule.
+1. Dépose tes fichiers ou un dossier dans la fenêtre, ou clique sur la zone de dépôt.
+2. Indique le destinataire et le motif. La date du jour est déjà remplie : tu peux la changer
+   ou l'effacer.
 3. Contrôle l'aperçu, puis clique sur **Protéger**.
 
 Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
 L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 
-| | Pièce d'identité, justificatif | Document interne |
+| | Pièce d'identité, justificatif | Autre PDF (contrat, devis, cours…) |
 |---|---|---|
 | Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |

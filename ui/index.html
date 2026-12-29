@@ -9,7 +9,7 @@
   </head>
   <body>
     <header id="depot">
-      <p><strong>Dépose tes PDF et photos ici</strong><span>Rien ne quitte ton ordinateur.</span></p>
+      <p><strong>Dépose tes PDF et photos ici, ou clique</strong><span>Rien ne quitte ton ordinateur.</span></p>
       <div>
         <button type="button" id="a-propos" class="discret">À propos</button>
         <button type="button" id="parcourir">Parcourir…</button>
@@ -41,24 +41,25 @@
 
     <form id="formulaire" autocomplete="off" novalidate>
       <fieldset id="reglages">
-        <div class="ligne">
+        <div class="ligne textes">
           <label>Destinataire <input id="destinataire" maxlength="120" placeholder="Agence Dupont" /></label>
           <label>Motif <input id="motif" maxlength="120" placeholder="Location appartement" /></label>
+          <label>Date <input id="date" type="date" max="9999-12-31" /></label>
         </div>
 
         <div class="ligne usages" role="radiogroup" aria-label="Type de document">
           <label class="usage">
             <input type="radio" name="usage" value="identite" checked />
-            <span><strong>Pièce d'identité, justificatif</strong> Filigrane difficile à retirer</span>
+            <span><strong>Pièce d'identité, justificatif</strong> Pour un dossier, une location… Filigrane difficile à retirer</span>
           </label>
           <label class="usage">
             <input type="radio" name="usage" value="interne" />
-            <span><strong>Document interne</strong> Le texte du PDF reste sélectionnable</span>
+            <span><strong>Autre PDF</strong> Pour écrire « Confidentiel » ou mettre un logo sur un contrat…</span>
           </label>
         </div>
         <p id="avertissement" class="note" hidden>
-          Ce filigrane s'enlève facilement, et le PDF garde son texte, ses métadonnées et ses pièces
-          jointes. Pour une pièce d'identité, choisis l'autre option.
+          Le texte du PDF reste sélectionnable, mais ce filigrane s'enlève facilement. Le PDF garde
+          aussi ses métadonnées et ses pièces jointes. Pour une pièce d'identité, choisis l'autre option.
         </p>
 
         <details id="avance">

@@ -1,7 +1,7 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  DernierSeulement, blocage, dateDuJour, nombreOuRien, resumer,
+  DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer,
 } from "./etat";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -23,7 +23,7 @@ function lireSaisie(): Saisie {
   return {
     motif: champ("motif").value,
     destinataire: champ("destinataire").value,
-    date: dateDuJour(),
+    date: dateAffichee(champ("date").value),
     libre: champ("libre").value,
   };
 }
@@ -123,7 +123,7 @@ function detail(f: Fichier): HTMLElement {
   }
   if (f.message) return creer("small", { textContent: f.message, className: "erreur" });
   if (f.photo && lireUsage() === "interne") {
-    return creer("small", { textContent: "Photo : ignorée pour un document interne" });
+    return creer("small", { textContent: "Photo : ignorée, ce choix n'accepte que les PDF" });
   }
   return creer("small", { textContent: f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}` });
 }
@@ -192,6 +192,7 @@ function afficherReglages(): void {
   champ("proteger").title = raison ?? "";
   $<HTMLFieldSetElement>("reglages").disabled = occupe;
   champ("parcourir").disabled = occupe;
+  $("depot").classList.toggle("occupe", occupe);
   document.querySelectorAll<HTMLButtonElement>(".actions .choix button").forEach((b) => (b.disabled = occupe));
   $("annuler").hidden = !occupe;
   $("proteger").hidden = occupe;
@@ -310,7 +311,13 @@ $("defaut").addEventListener("click", () => {
   champ("libre").value = "";
   reglagesChanges(0);
 });
-$("parcourir").addEventListener("click", () => tenter(async () => recevoir(await api.parcourir())));
+let boiteOuverte = false;
+// Toute la zone ouvre la boîte ; le bouton reste là pour le clavier
+$("depot").addEventListener("click", (e) => {
+  if (occupe || boiteOuverte || (e.target as HTMLElement).closest("#a-propos")) return;
+  boiteOuverte = true;
+  void tenter(async () => recevoir(await api.parcourir())).finally(() => (boiteOuverte = false));
+});
 $("vider").addEventListener("click", () => tenter(async () => recevoir(await api.vider())));
 $("annuler").addEventListener("click", () => tenter(async () => {
   informer("Annulation…");
@@ -337,6 +344,7 @@ document.querySelectorAll<HTMLElement>("[data-oublier]").forEach((bouton) => {
   }));
 });
 
+champ("date").value = dateDuJour();
 void api.surFichiers(recevoir);
 void api.surSurvol((survol) => document.body.classList.toggle("survol", survol));
 void tenter(async () => {

@@ -92,7 +92,7 @@ fn refuse_un_texte_absent_ou_une_couleur_fausse() {
         ..Saisie::default()
     };
     assert!(matches!(r.style(None, None), Err(Erreur::TexteVide)));
-    // Un logo se passe de texte, mais seulement en document interne
+    // Un logo se passe de texte, mais seulement en « Autre PDF »
     assert!(matches!(
         r.style(Some(Path::new("x.png")), None),
         Err(Erreur::TexteVide)
@@ -240,7 +240,7 @@ fn protege_les_fichiers_et_rend_compte() {
         .any(|p| p["type"] == "echec" && p["id"] == ids[1]));
     assert_eq!(s.dernier_resultat(), Some(d.path().join("c_filigrane.pdf")));
 
-    // Document interne : la photo est ignorée, sans compter comme un échec
+    // Autre PDF : la photo est ignorée, sans compter comme un échec
     let sortie = d.path().join("sortie");
     std::fs::create_dir(&sortie).unwrap();
     s.choisir(Choix::Sortie, Some(sortie.clone()));

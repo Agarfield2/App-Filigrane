@@ -57,7 +57,7 @@ pub enum Progression {
 pub struct BilanVu {
     pub reussis: usize,
     pub echecs: usize,
-    /// Photos laissées de côté en « Document interne ».
+    /// Photos laissées de côté en « Autre PDF ».
     pub ignores: usize,
     pub annule: bool,
 }
@@ -309,7 +309,7 @@ impl Session {
             let texte = if total == 0 {
                 "Ajoute d'abord un fichier."
             } else {
-                "« Document interne » n'accepte que les PDF."
+                "« Autre PDF » n'accepte que les PDF."
             };
             return Err(Message::nouveau("vide", texte));
         }

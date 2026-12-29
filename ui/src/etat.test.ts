@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
-import { type Fichier, DernierSeulement, blocage, dateDuJour, nombreOuRien, resumer } from "./etat";
+import { type Fichier, DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer } from "./etat";
 import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
@@ -28,7 +28,7 @@ describe("blocage du bouton Protéger", () => {
     expect(blocage({ ...base, fichiers: [fichier({ etat: "erreur" })] })).toMatch(/utilisable/);
     expect(blocage({ ...base, fichiers: [fichier(), fichier({ etat: "erreur" })] })).toBeNull();
   });
-  test("seulement des photos en document interne", () => {
+  test("seulement des photos en « Autre PDF »", () => {
     const photo = fichier({ photo: true });
     expect(blocage({ ...base, usage: "interne", fichiers: [photo] })).toMatch(/PDF/);
     expect(blocage({ ...base, usage: "interne", fichiers: [photo, fichier()] })).toBeNull();
@@ -86,7 +86,9 @@ test("lit les nombres à la française", () => {
   expect(nombreOuRien("0,5")).toBe(0.5);
   expect(nombreOuRien("-30")).toBe(-30);
   expect(nombreOuRien("abc")).toBeNull();
-  expect(dateDuJour(new Date(2026, 11, 9))).toBe("09/12/2026");
+  expect(dateDuJour(new Date(2026, 11, 9))).toBe("2026-12-09");
+  expect(dateAffichee("2026-12-09")).toBe("09/12/2026");
+  expect(dateAffichee("")).toBe("");
 });
 
 test("le navigateur ne bloque jamais « Protéger » en silence", () => {

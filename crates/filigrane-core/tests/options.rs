@@ -26,6 +26,10 @@ fn compose_le_texte_en_omettant_les_champs_vides() {
         composer_texte("Location", "", date).unwrap(),
         "Location - 29/12/2026"
     );
+    assert_eq!(
+        composer_texte("Location", "Agence", " ").unwrap(),
+        "Location - Agence"
+    );
     assert!(composer_texte(" ", "", date).is_none());
 }
 

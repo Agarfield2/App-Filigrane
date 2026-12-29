@@ -79,7 +79,7 @@ pub enum Motif {
     Logo(PathBuf),
 }
 
-/// Style « Document interne » : le PDF reste un PDF normal.
+/// Style « Autre PDF » : le PDF reste un PDF normal.
 #[derive(Debug, Clone)]
 pub struct OptionsSimple {
     pub motif: Motif,
@@ -156,7 +156,8 @@ fn exiger(valide: bool, champ: &'static str) -> Result<(), Erreur> {
     }
 }
 
-/// « Motif - Destinataire - date ». `None` si motif et destinataire sont vides.
+/// « Motif - Destinataire - date », sans les champs vides. `None` si motif et
+/// destinataire sont vides.
 pub fn composer_texte(motif: &str, destinataire: &str, date: &str) -> Option<String> {
     let mut parties: Vec<&str> = [motif.trim(), destinataire.trim()]
         .into_iter()
@@ -165,6 +166,6 @@ pub fn composer_texte(motif: &str, destinataire: &str, date: &str) -> Option<Str
     if parties.is_empty() {
         return None;
     }
-    parties.push(date);
+    parties.extend(Some(date.trim()).filter(|d| !d.is_empty()));
     Some(parties.join(" - "))
 }

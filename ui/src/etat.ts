@@ -48,7 +48,7 @@ interface Situation {
 export function blocage({ fichiers, saisie, usage, logo }: Situation): string | null {
   if (fichiers.length === 0) return "Ajoute un fichier pour commencer.";
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
-  if (compatibles.length === 0) return "« Document interne » n'accepte que les PDF.";
+  if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
   if (!compatibles.some((f) => f.etat === "pret")) {
     return compatibles.some((f) => f.etat === "mot_de_passe")
       ? "Saisis le mot de passe du PDF."
@@ -117,6 +117,13 @@ export function nombreOuRien(texte: string): number | null {
   return propre === "" || !Number.isFinite(nombre) ? null : nombre;
 }
 
+/** Date du jour au format du champ de saisie : « 2026-12-29 ». */
 export function dateDuJour(jour = new Date()): string {
-  return jour.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric" });
+  const deux = (n: number) => String(n).padStart(2, "0");
+  return `${jour.getFullYear()}-${deux(jour.getMonth() + 1)}-${deux(jour.getDate())}`;
+}
+
+/** « 2026-12-29 » donne « 29/12/2026 » ; une date effacée reste vide. */
+export function dateAffichee(valeur: string): string {
+  return valeur.split("-").reverse().join("/");
 }

@@ -50,6 +50,9 @@ label { color: var(--faible); }
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
   padding: 14px 18px; border: 2px dashed var(--trait); border-radius: 10px;
 }
+#depot { cursor: pointer; }
+#depot:hover:not(.occupe) { border-color: var(--bleu); }
+#depot.occupe { cursor: default; }
 #depot strong { margin-right: 12px; font-size: 15px; }
 #depot span { color: var(--faible); }
 .survol #depot { border-color: var(--bleu); border-style: solid; background: var(--carte); }
@@ -86,6 +89,7 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 form { display: grid; gap: 12px; }
 fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 10px; min-width: 0; }
 .ligne { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.textes { grid-template-columns: 1fr 1fr 150px; }
 .usage {
   display: flex; align-items: center; gap: 10px; padding: 8px 12px;
   border: 1px solid var(--trait); border-radius: 8px; background: var(--carte);
