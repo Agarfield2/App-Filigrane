@@ -11,7 +11,7 @@ use std::path::Path;
 use image::DynamicImage;
 use pdfium_render::prelude::*;
 
-use crate::document::{est_pdf, lire_photo, ouvrir_octets};
+use crate::document::{lire_photo, ouvrir_tranche};
 use crate::police::normaliser_texte;
 use crate::{extraire_pages, Erreur, Moteur, Motif, OptionsSimple, Pages, Police};
 
@@ -54,7 +54,7 @@ struct Page {
     placement: Matrice,
 }
 
-/// Filigrane un PDF et renvoie le résultat.
+/// Filigrane le PDF contenu dans `octets` et renvoie le résultat.
 ///
 /// `garder` retire les autres pages avant tout le reste ; `None` : toutes.
 /// `seulement` limite le travail à une page, pour l'aperçu. `avant_page` est
@@ -62,7 +62,7 @@ struct Page {
 #[allow(clippy::too_many_arguments)]
 pub fn filigraner_pdf(
     moteur: &Moteur,
-    source: &Path,
+    mut octets: Vec<u8>,
     mot_de_passe: Option<&str>,
     garder: Option<&Pages>,
     opt: &OptionsSimple,
@@ -70,17 +70,13 @@ pub fn filigraner_pdf(
     seulement: Option<u32>,
     avant_page: &mut dyn FnMut(u32, u32) -> Result<(), Erreur>,
 ) -> Result<Vec<u8>, Erreur> {
-    if !est_pdf(source) {
-        return Err(Erreur::FormatNonPrisEnCharge);
-    }
-    let mut octets = std::fs::read(source)?;
     let mut mot_de_passe = mot_de_passe;
     if let Some(garder) = garder {
         // La copie n'a plus de mot de passe
         octets = extraire_pages(moteur, octets, mot_de_passe, garder)?;
         mot_de_passe = None;
     }
-    let pages = mesurer(&ouvrir_octets(moteur, octets.clone(), mot_de_passe)?)?;
+    let pages = mesurer(&ouvrir_tranche(moteur, &octets, mot_de_passe)?)?;
     let logo = match &opt.motif {
         Motif::Logo(chemin) => Some(charger_logo(chemin, opt)?),
         Motif::Texte(_) => None,

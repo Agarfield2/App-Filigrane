@@ -1,7 +1,7 @@
 mod commun;
 
 use std::path::Path;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use commun::{donnee, moteur};
 use filigrane_core::*;
@@ -1193,4 +1193,121 @@ fn apercu_d_une_page_retiree() {
         let sans = voir(&Tache::nouvelle(source.clone()));
         assert!(voir(&choisir(&source, &[2])) == sans);
     }
+}
+
+/// Neuf pages de largeurs différentes, chacune avec son texte.
+fn neuf_pages() -> Vec<u8> {
+    let mut doc = nouveau();
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let pages = (0..9)
+        .map(|n| {
+            let texte = format!("BT /F1 24 Tf 20 100 Td (TEXTE-{n}) Tj ET");
+            dictionary! {
+                "Contents" => doc.add_object(flux(dictionary! {}, texte)),
+                "MediaBox" => cadre([0, 0, 200 + 10 * n, 200]),
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => police } },
+            }
+        })
+        .collect();
+    assembler(doc, pages, dictionary! {})
+}
+
+#[test]
+fn choix_sur_plusieurs_groupes() {
+    let d = tempfile::tempdir().unwrap();
+    let source = d.path().join("neuf.pdf");
+    std::fs::write(&source, neuf_pages()).unwrap();
+    let garder = [0, 2, 3, 5, 6, 8];
+    let entier = pages_rendues(&produire(Tache::nouvelle(source.clone()), &etat()));
+
+    let sortie = d.path().join("sortie");
+    let evenements = lancer(choisir(&source, &garder), &etat(), &sortie);
+    let progression: Vec<u32> = evenements
+        .iter()
+        .filter_map(|e| match e {
+            Evenement::Page { page, .. } => Some(*page),
+            _ => None,
+        })
+        .collect();
+    assert!(matches!(evenements[0], Evenement::Debut { pages: 6, .. }));
+    assert_eq!(progression, [0, 1, 2, 3, 4, 5]);
+    let Some(Evenement::Fini { sortie, .. }) = evenements.last() else {
+        panic!("{evenements:?}");
+    };
+    let choisi = pages_rendues(&std::fs::read(sortie).unwrap());
+    assert_eq!(choisi.len(), garder.len());
+    for (page, numero) in choisi.iter().zip(garder) {
+        assert!(page.image == entier[numero as usize].image, "page {numero}");
+    }
+}
+
+#[test]
+fn simple_avec_mot_de_passe() {
+    let tache = Tache {
+        mot_de_passe: Some("secret".into()),
+        ..choisir(&donnee("chiffre.pdf"), &[0])
+    };
+    let textes = textes(&produire(tache, &simple()));
+    assert_eq!(textes.len(), 1);
+    assert!(textes[0].contains("Page fictive 1"), "{textes:?}");
+    assert!(textes[0].contains("COPIE"), "{textes:?}");
+}
+
+/// La première page laisse une découpe active : le filigrane demande un second essai,
+/// sur la copie des pages gardées.
+#[test]
+fn simple_avec_decoupe_ouverte() {
+    let mut doc = nouveau();
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let pages = ["TEXTE-1) Tj ET 0 0 60 60 re W n", "SECRET-2) Tj ET"]
+        .map(|fin| {
+            let contenu = format!("BT /F1 12 Tf 10 10 Td ({fin}");
+            dictionary! {
+                "Contents" => doc.add_object(flux(dictionary! {}, contenu)),
+                "Resources" => dictionary! { "Font" => dictionary! { "F1" => police } },
+            }
+        })
+        .to_vec();
+    let d = tempfile::tempdir().unwrap();
+    let source = d.path().join("decoupe.pdf");
+    std::fs::write(&source, assembler(doc, pages, dictionary! {})).unwrap();
+
+    let pdf = produire(choisir(&source, &[0]), &simple());
+    assert!(!contient(&pdf, "SECRET-2"));
+    let textes = textes(&pdf);
+    assert_eq!(textes.len(), 1);
+    assert!(textes[0].contains("TEXTE-1"), "{textes:?}");
+    assert!(textes[0].contains("COPIE"), "{textes:?}");
+    // Le filigrane sort de la découpe de 60 × 60, en bas à gauche
+    let image = &pages_rendues(&pdf)[0].image;
+    let dehors = commun::compter(image, [0.5, 0.0, 1.0, 0.5], |p| p.0 != [255; 3]);
+    assert!(dehors > 50, "{dehors}");
+}
+
+#[test]
+fn annulation_entre_des_fichiers_refuses() {
+    let d = tempfile::tempdir().unwrap();
+    let refuse = || choisir(&donnee("melange.pdf"), &[9]);
+    let annuler = AtomicBool::new(false);
+    let mut echecs = 0;
+    let bilan = traiter_lot(
+        moteur(),
+        &[refuse(), refuse(), refuse()],
+        &simple(),
+        Some(d.path()),
+        &annuler,
+        &mut |e| {
+            if let Evenement::Echec { .. } = e {
+                echecs += 1;
+                annuler.store(true, Ordering::Relaxed);
+            }
+        },
+    )
+    .unwrap();
+    assert_eq!(echecs, 1);
+    assert_eq!((bilan.echecs, bilan.annule), (1, true));
 }

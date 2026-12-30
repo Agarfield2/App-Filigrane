@@ -76,32 +76,39 @@ fn extension(source: &Path) -> String {
         .to_lowercase()
 }
 
-/// Lit le fichier en mémoire : l'original n'est ni verrouillé ni modifié.
-pub(crate) fn ouvrir_pdf<'m>(
-    moteur: &'m Moteur,
-    source: &Path,
-    mot_de_passe: Option<&str>,
-) -> Result<PdfDocument<'m>, Erreur> {
-    ouvrir_octets(moteur, std::fs::read(source)?, mot_de_passe)
-}
-
+/// Lit le document en mémoire : l'original n'est ni verrouillé ni modifié.
 pub(crate) fn ouvrir_octets<'m>(
     moteur: &'m Moteur,
     octets: Vec<u8>,
     mot_de_passe: Option<&str>,
 ) -> Result<PdfDocument<'m>, Erreur> {
-    let doc = moteur
-        .pdfium
-        .load_pdf_from_byte_vec(octets, mot_de_passe)
-        .map_err(|e| match e {
-            PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
-                match mot_de_passe {
-                    None => Erreur::MotDePasseRequis,
-                    Some(_) => Erreur::MotDePasseIncorrect,
-                }
+    let doc = moteur.pdfium.load_pdf_from_byte_vec(octets, mot_de_passe);
+    controler_ouverture(doc, mot_de_passe)
+}
+
+/// Comme [`ouvrir_octets`], sans reprendre les octets à l'appelant.
+pub(crate) fn ouvrir_tranche<'m>(
+    moteur: &'m Moteur,
+    octets: &'m [u8],
+    mot_de_passe: Option<&str>,
+) -> Result<PdfDocument<'m>, Erreur> {
+    let doc = moteur.pdfium.load_pdf_from_byte_slice(octets, mot_de_passe);
+    controler_ouverture(doc, mot_de_passe)
+}
+
+fn controler_ouverture<'m>(
+    doc: Result<PdfDocument<'m>, PdfiumError>,
+    mot_de_passe: Option<&str>,
+) -> Result<PdfDocument<'m>, Erreur> {
+    let doc = doc.map_err(|e| match e {
+        PdfiumError::PdfiumLibraryInternalError(PdfiumInternalError::PasswordError) => {
+            match mot_de_passe {
+                None => Erreur::MotDePasseRequis,
+                Some(_) => Erreur::MotDePasseIncorrect,
             }
-            _ => Erreur::PdfIllisible,
-        })?;
+        }
+        _ => Erreur::PdfIllisible,
+    })?;
     if doc.pages().is_empty() {
         return Err(Erreur::PdfVide);
     }
@@ -109,7 +116,10 @@ pub(crate) fn ouvrir_octets<'m>(
 }
 
 pub(crate) fn lire_photo(source: &Path) -> Result<RgbaImage, Erreur> {
-    let octets = std::fs::read(source)?;
+    decoder_photo(std::fs::read(source)?)
+}
+
+fn decoder_photo(octets: Vec<u8>) -> Result<RgbaImage, Erreur> {
     let illisible = |_| Erreur::PhotoIllisible;
     let mut decodeur = ImageReader::new(Cursor::new(octets))
         .with_guessed_format()?
@@ -132,9 +142,21 @@ impl<'m> Document<'m> {
         source: &Path,
         mot_de_passe: Option<&str>,
     ) -> Result<Self, Erreur> {
+        let lire = || Ok(std::fs::read(source)?);
+        Self::ouvrir_avec(moteur, source, mot_de_passe, lire)
+    }
+
+    /// Ouvre le contenu rendu par `lire` comme un fichier du type de `source`.
+    /// `lire` n'est pas appelée pour un format non pris en charge.
+    pub(crate) fn ouvrir_avec(
+        moteur: &'m Moteur,
+        source: &Path,
+        mot_de_passe: Option<&str>,
+        lire: impl FnOnce() -> Result<Vec<u8>, Erreur>,
+    ) -> Result<Self, Erreur> {
         let contenu = match extension(source).as_str() {
-            "pdf" => Contenu::Pdf(ouvrir_pdf(moteur, source, mot_de_passe)?),
-            "jpg" | "jpeg" | "png" => Contenu::Photo(lire_photo(source)?),
+            "pdf" => Contenu::Pdf(ouvrir_octets(moteur, lire()?, mot_de_passe)?),
+            "jpg" | "jpeg" | "png" => Contenu::Photo(decoder_photo(lire()?)?),
             _ => return Err(Erreur::FormatNonPrisEnCharge),
         };
         Ok(Self { contenu })

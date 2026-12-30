@@ -10,6 +10,7 @@ use image::codecs::jpeg::JpegEncoder;
 use image::RgbImage;
 use rayon::prelude::*;
 
+use crate::document::est_pdf;
 use crate::{
     assembler_pdf, enregistrer, filigraner, filigraner_pdf, masquer, normaliser_texte, Document,
     Erreur, Moteur, Motif, OptionsEtat, PageImage, PageJpeg, Pages, ParametresRendu, Police, Style,
@@ -60,17 +61,21 @@ impl Tache {
         self.zones.values().any(|z| !z.is_empty())
     }
 
+    /// Contenu du fichier, vérifié : ce sont ces octets qu'il faut traiter, sans
+    /// relire le fichier, qui peut changer entre-temps.
+    ///
     /// Sur un autre contenu, des zones pourraient tomber à côté, et les numéros
     /// désigner d'autres pages.
-    fn verifier_contenu(&self) -> Result<(), Erreur> {
+    fn lire_verifie(&self) -> Result<Vec<u8>, Erreur> {
+        let octets = std::fs::read(&self.source)?;
         match self.empreinte {
             Some(attendue)
                 if (self.a_des_zones() || self.pages.is_some())
-                    && empreinte(&std::fs::read(&self.source)?) != attendue =>
+                    && empreinte(&octets) != attendue =>
             {
                 Err(Erreur::FichierModifie)
             }
-            _ => Ok(()),
+            _ => Ok(octets),
         }
     }
 }
@@ -116,6 +121,10 @@ pub fn traiter_lot(
     let ambigus = noms_ambigus(taches);
     let mut bilan = Bilan::default();
     for (index, tache) in taches.iter().enumerate() {
+        if annuler.load(Ordering::Relaxed) {
+            bilan.annule = true;
+            break;
+        }
         let resultat = match style {
             Style::Etat(opt) => {
                 aplatir(moteur, tache, opt, &police, &fils, annuler, index, signaler)
@@ -133,18 +142,20 @@ pub fn traiter_lot(
                     signaler(Evenement::Page { index, page });
                     Ok(())
                 };
-                tache.verifier_contenu().and_then(|()| {
-                    filigraner_pdf(
-                        moteur,
-                        &tache.source,
-                        mdp,
-                        tache.pages.as_ref(),
-                        opt,
-                        &police,
-                        None,
-                        &mut avant_page,
-                    )
-                })
+                exiger_pdf(&tache.source)
+                    .and_then(|()| tache.lire_verifie())
+                    .and_then(|octets| {
+                        filigraner_pdf(
+                            moteur,
+                            octets,
+                            mdp,
+                            tache.pages.as_ref(),
+                            opt,
+                            &police,
+                            None,
+                            &mut avant_page,
+                        )
+                    })
             }
         }
         .and_then(|pdf| {
@@ -159,7 +170,8 @@ pub fn traiter_lot(
                 bilan.reussis += 1;
                 signaler(Evenement::Fini { index, sortie });
             }
-            Err(Erreur::Annule) => {
+            // Une erreur arrivée après l'annulation n'est plus à signaler
+            Err(erreur) if matches!(erreur, Erreur::Annule) || annuler.load(Ordering::Relaxed) => {
                 bilan.annule = true;
                 break;
             }
@@ -308,9 +320,10 @@ pub fn apercu_garde(
         Style::Simple(opt) => {
             let mdp = tache.mot_de_passe.as_deref();
             let seulement = Some(page);
+            exiger_pdf(&tache.source)?;
             let pdf = filigraner_pdf(
                 moteur,
-                &tache.source,
+                std::fs::read(&tache.source)?,
                 mdp,
                 // L'aperçu montre toutes les pages, même retirées
                 None,
@@ -332,6 +345,15 @@ fn refuser_zones(style: &Style, taches: &[Tache]) -> Result<(), Erreur> {
             Err(Erreur::MasquageImpossible)
         }
         _ => Ok(()),
+    }
+}
+
+/// Le style simple ne traite que les PDF.
+fn exiger_pdf(source: &Path) -> Result<(), Erreur> {
+    if est_pdf(source) {
+        Ok(())
+    } else {
+        Err(Erreur::FormatNonPrisEnCharge)
     }
 }
 
@@ -364,8 +386,8 @@ fn aplatir(
     index: usize,
     signaler: &mut dyn FnMut(Evenement),
 ) -> Result<Vec<PageJpeg>, Erreur> {
-    tache.verifier_contenu()?;
-    let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
+    let mdp = tache.mot_de_passe.as_deref();
+    let doc = Document::ouvrir_avec(moteur, &tache.source, mdp, || tache.lire_verifie())?;
     let total = doc.nombre_pages();
     // Numéros d'origine : le filigrane et les zones restent ceux de l'aperçu
     let gardees: Vec<u32> = match &tache.pages {
