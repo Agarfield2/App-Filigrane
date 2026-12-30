@@ -106,10 +106,7 @@ pub fn traiter_lot(
 ) -> Result<Bilan, Erreur> {
     let police = preparer(style)?;
     refuser_zones(style, taches)?;
-    let fils = rayon::ThreadPoolBuilder::new()
-        .num_threads(PAGES_PARALLELES as usize)
-        .build()
-        .map_err(std::io::Error::other)?;
+    let fils = creer_fils()?;
 
     let ambigus = noms_ambigus(taches);
     let mut bilan = Bilan::default();
@@ -117,6 +114,7 @@ pub fn traiter_lot(
         let resultat = match style {
             Style::Etat(opt) => {
                 aplatir(moteur, tache, opt, &police, &fils, annuler, index, signaler)
+                    .and_then(|pages| assembler_pdf(moteur, &pages))
             }
             Style::Simple(opt) => {
                 let mdp = tache.mot_de_passe.as_deref();
@@ -164,6 +162,60 @@ pub fn traiter_lot(
         }
     }
     Ok(bilan)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reunion {
+    Finie(PathBuf),
+    /// Un fichier a échoué : rien n'est écrit, un dossier incomplet semblerait complet.
+    Echouee,
+    Annulee,
+}
+
+/// Réunit les fichiers en un seul PDF, dans l'ordre des tâches.
+///
+/// `sortie` : dossier du résultat, ou `None` pour le mettre à côté du premier fichier.
+/// L'échec d'un fichier est signalé par `Evenement::Echec` et arrête tout. Une erreur
+/// n'est rendue que pour un réglage invalide ou une écriture impossible.
+pub fn reunir(
+    moteur: &Moteur,
+    taches: &[Tache],
+    style: &Style,
+    sortie: Option<&Path>,
+    nom: &str,
+    annuler: &AtomicBool,
+    signaler: &mut dyn FnMut(Evenement),
+) -> Result<Reunion, Erreur> {
+    let police = preparer(style)?;
+    let Style::Etat(opt) = style else {
+        return Err(Erreur::OptionInvalide { champ: "réunion" });
+    };
+    let fils = creer_fils()?;
+    let mut pages = Vec::new();
+    for (index, tache) in taches.iter().enumerate() {
+        match aplatir(moteur, tache, opt, &police, &fils, annuler, index, signaler) {
+            Ok(suivantes) => pages.extend(suivantes),
+            Err(Erreur::Annule) => return Ok(Reunion::Annulee),
+            Err(erreur) => {
+                signaler(Evenement::Echec { index, erreur });
+                return Ok(Reunion::Echouee);
+            }
+        }
+    }
+    let pdf = assembler_pdf(moteur, &pages)?;
+    if annuler.load(Ordering::Relaxed) {
+        return Ok(Reunion::Annulee);
+    }
+    let voisin = taches.first().and_then(|t| t.source.parent());
+    let dossier = sortie.or(voisin).unwrap_or(Path::new("."));
+    enregistrer(&pdf, dossier, nom).map(Reunion::Finie)
+}
+
+fn creer_fils() -> Result<rayon::ThreadPool, Erreur> {
+    let fils = rayon::ThreadPoolBuilder::new()
+        .num_threads(PAGES_PARALLELES as usize)
+        .build();
+    Ok(fils.map_err(std::io::Error::other)?)
 }
 
 /// Page lue pour un aperçu, à réutiliser tant que le fichier ne change pas.
@@ -290,6 +342,7 @@ fn preparer(style: &Style) -> Result<Police, Erreur> {
     Ok(police)
 }
 
+/// Pages finies d'un fichier, prêtes à assembler.
 #[allow(clippy::too_many_arguments)]
 fn aplatir(
     moteur: &Moteur,
@@ -300,7 +353,7 @@ fn aplatir(
     annuler: &AtomicBool,
     index: usize,
     signaler: &mut dyn FnMut(Evenement),
-) -> Result<Vec<u8>, Erreur> {
+) -> Result<Vec<PageJpeg>, Erreur> {
     tache.verifier_contenu()?;
     let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
     let total = doc.nombre_pages();
@@ -344,7 +397,7 @@ fn aplatir(
     if annuler.load(Ordering::Relaxed) {
         return Err(Erreur::Annule);
     }
-    assembler_pdf(moteur, &finies)
+    Ok(finies)
 }
 
 fn compresser(page: PageImage) -> Result<PageJpeg, Erreur> {
