@@ -34,6 +34,7 @@ fn traiter_fichier(
         graine: 0,
         zones: Zones::new(),
         empreinte: None,
+        pages: None,
     };
     let non = AtomicBool::new(false);
     traiter_lot(
@@ -247,6 +248,7 @@ fn refuse_photos_et_logos_illisibles() {
         graine: 0,
         zones: Zones::new(),
         empreinte: None,
+        pages: None,
     };
     let echec =
         |tache: Tache, opt| apercu(moteur(), &tache, 0, &Style::Simple(opt), 72).unwrap_err();
@@ -273,6 +275,7 @@ fn l_apercu_est_identique_au_resultat() {
         graine: 0,
         zones: Zones::new(),
         empreinte: None,
+        pages: None,
     };
     let vu = apercu(moteur(), &t, 0, &Style::Simple(texte("COPIE")), 72).unwrap();
     let resultat = rendre(&traiter("complet.pdf", None, texte("COPIE")).1);

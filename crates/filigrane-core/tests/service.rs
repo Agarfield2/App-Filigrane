@@ -15,6 +15,7 @@ fn tache(source: &Path) -> Tache {
         graine: 7,
         zones: Zones::new(),
         empreinte: None,
+        pages: None,
     }
 }
 

@@ -16,6 +16,7 @@ fn reste_raisonnable_avec_un_motif_minuscule() {
         moteur,
         &donnee("geant.pdf"),
         None,
+        None,
         &opt,
         &police,
         None,

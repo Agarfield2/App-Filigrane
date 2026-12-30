@@ -1,9 +1,13 @@
 mod commun;
 
+use std::path::Path;
+use std::sync::atomic::AtomicBool;
+
 use commun::{donnee, moteur};
 use filigrane_core::*;
 use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, Dictionary, Document as Pdf, Object, ObjectId, Stream};
+use pdfium_render::prelude::Pdfium;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Piege {
@@ -966,4 +970,227 @@ fn emballage_compte_dans_l_emplacement() {
     let commun = "0 0 9 9 re f";
     let pdf = deux_pages([&["q 2 0 0 2 0 0 cm /X gs", commun], &["q /X gs", commun]]);
     verifier_refus("emballages différents", pdf);
+}
+
+fn choisir(source: &Path, garder: &[u32]) -> Tache {
+    Tache {
+        pages: Some(garder.iter().copied().collect()),
+        ..Tache::nouvelle(source.into())
+    }
+}
+
+fn etat() -> Style {
+    Style::Etat(OptionsEtat {
+        dpi: 50,
+        ..OptionsEtat::nouveau("Location - Agence Dupont")
+    })
+}
+
+fn simple() -> Style {
+    Style::Simple(OptionsSimple::nouveau(Motif::Texte("COPIE".into())))
+}
+
+fn lancer(tache: Tache, style: &Style, sortie: &Path) -> Vec<Evenement> {
+    let mut evenements = Vec::new();
+    traiter_lot(
+        moteur(),
+        &[tache],
+        style,
+        Some(sortie),
+        &AtomicBool::new(false),
+        &mut |e| evenements.push(e),
+    )
+    .unwrap();
+    evenements
+}
+
+/// Octets du PDF produit par une tâche qui doit réussir.
+fn produire(tache: Tache, style: &Style) -> Vec<u8> {
+    let d = tempfile::tempdir().unwrap();
+    let evenements = lancer(tache, style, d.path());
+    match evenements.last() {
+        Some(Evenement::Fini { sortie, .. }) => std::fs::read(sortie).unwrap(),
+        autre => panic!("{autre:?}"),
+    }
+}
+
+fn pages_rendues(pdf: &[u8]) -> Vec<PageImage> {
+    let d = tempfile::tempdir().unwrap();
+    let chemin = d.path().join("resultat.pdf");
+    std::fs::write(&chemin, pdf).unwrap();
+    let doc = Document::ouvrir(moteur(), &chemin, None).unwrap();
+    (0..doc.nombre_pages())
+        .map(|i| doc.rendre_page(i, 50).unwrap())
+        .collect()
+}
+
+fn tailles(pdf: &[u8]) -> Vec<(u32, u32)> {
+    pages_rendues(pdf)
+        .iter()
+        .map(|p| (p.largeur_pt.round() as u32, p.hauteur_pt.round() as u32))
+        .collect()
+}
+
+fn textes(pdf: &[u8]) -> Vec<String> {
+    moteur();
+    let pdfium = Pdfium::default();
+    let doc = pdfium.load_pdf_from_byte_slice(pdf, None).unwrap();
+    doc.pages()
+        .iter()
+        .map(|p| p.text().unwrap().all())
+        .collect()
+}
+
+#[test]
+fn identite_ne_garde_que_le_choix() {
+    let source = donnee("melange.pdf");
+    let entier = tailles(&produire(Tache::nouvelle(source.clone()), &etat()));
+    let choisi = tailles(&produire(choisir(&source, &[0, 2]), &etat()));
+    assert_eq!(entier.len(), 3);
+    assert_eq!(choisi, [entier[0], entier[2]]);
+}
+
+#[test]
+fn page_gardee_identique() {
+    let source = donnee("melange.pdf");
+    let zone = Zone::nouvelle(0.2, 0.2, 0.6, 0.4).unwrap();
+    let zonee = |mut t: Tache| {
+        t.zones.insert(2, vec![zone]);
+        t
+    };
+    let entier = produire(zonee(Tache::nouvelle(source.clone())), &etat());
+    let choisi = produire(zonee(choisir(&source, &[2])), &etat());
+    let (entier, choisi) = (pages_rendues(&entier), pages_rendues(&choisi));
+    assert_eq!(choisi.len(), 1);
+    assert!(choisi[0].image == entier[2].image);
+}
+
+#[test]
+fn simple_ne_garde_que_le_choix() {
+    let pdf = produire(choisir(&donnee("melange.pdf"), &[1]), &simple());
+    let textes = textes(&pdf);
+    assert_eq!(textes.len(), 1);
+    assert!(textes[0].contains("Page fictive 2"), "{textes:?}");
+    assert!(textes[0].contains("COPIE"), "{textes:?}");
+    let original = std::fs::read(donnee("melange.pdf")).unwrap();
+    assert!(contient(&original, "Page fictive 1"));
+    assert!(!contient(&pdf, "Page fictive 1"));
+}
+
+#[test]
+fn simple_page_gardee_identique() {
+    let source = donnee("melange.pdf");
+    let entier = produire(Tache::nouvelle(source.clone()), &simple());
+    let choisi = produire(choisir(&source, &[2]), &simple());
+    let (entier, choisi) = (pages_rendues(&entier), pages_rendues(&choisi));
+    assert_eq!(choisi.len(), 1);
+    assert!(choisi[0].image == entier[2].image);
+}
+
+#[test]
+fn progression_des_pages_gardees() {
+    for style in [etat(), simple()] {
+        let d = tempfile::tempdir().unwrap();
+        let tache = choisir(&donnee("melange.pdf"), &[0, 2]);
+        let evenements = lancer(tache, &style, d.path());
+        assert!(
+            matches!(
+                evenements[..],
+                [
+                    Evenement::Debut { pages: 2, .. },
+                    Evenement::Page { page: 0, .. },
+                    Evenement::Page { page: 1, .. },
+                    Evenement::Fini { .. },
+                ]
+            ),
+            "{evenements:?}"
+        );
+    }
+}
+
+#[test]
+fn fichier_modifie_refuse() {
+    for style in [etat(), simple()] {
+        let d = tempfile::tempdir().unwrap();
+        let source = d.path().join("source.pdf");
+        std::fs::copy(donnee("melange.pdf"), &source).unwrap();
+        let tache = choisir(&source, &[0]);
+        std::fs::copy(donnee("a4.pdf"), &source).unwrap();
+        let sortie = d.path().join("sortie");
+        let evenements = lancer(tache, &style, &sortie);
+        assert!(
+            matches!(
+                evenements[..],
+                [Evenement::Echec {
+                    erreur: Erreur::FichierModifie,
+                    ..
+                }]
+            ),
+            "{evenements:?}"
+        );
+        assert!(!sortie.exists());
+    }
+}
+
+#[test]
+fn choix_invalide_refuse() {
+    for style in [etat(), simple()] {
+        for garder in [&[][..], &[9], &[0, 9]] {
+            let d = tempfile::tempdir().unwrap();
+            let sortie = d.path().join("sortie");
+            let tache = choisir(&donnee("melange.pdf"), garder);
+            let evenements = lancer(tache, &style, &sortie);
+            assert!(
+                matches!(
+                    evenements[..],
+                    [Evenement::Echec {
+                        erreur: Erreur::PagesInvalides,
+                        ..
+                    }]
+                ),
+                "{garder:?} : {evenements:?}"
+            );
+            assert!(!sortie.exists());
+        }
+    }
+}
+
+#[test]
+fn reunion_des_pages_gardees() {
+    let d = tempfile::tempdir().unwrap();
+    let melange = donnee("melange.pdf");
+    let taches = [
+        choisir(&melange, &[1]),
+        Tache::nouvelle(donnee("exif.jpg")),
+        choisir(&melange, &[0, 2]),
+    ];
+    let reunion = reunir(
+        moteur(),
+        &taches,
+        &etat(),
+        Some(d.path()),
+        "dossier",
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )
+    .unwrap();
+    let Reunion::Finie(chemin) = reunion else {
+        panic!("{reunion:?}");
+    };
+    let entier = tailles(&produire(Tache::nouvelle(melange), &etat()));
+    let photo = tailles(&produire(Tache::nouvelle(donnee("exif.jpg")), &etat()));
+    assert_eq!(
+        tailles(&std::fs::read(chemin).unwrap()),
+        [entier[1], photo[0], entier[0], entier[2]]
+    );
+}
+
+#[test]
+fn apercu_d_une_page_retiree() {
+    let source = donnee("melange.pdf");
+    for style in [etat(), simple()] {
+        let voir = |t: &Tache| apercu(moteur(), t, 0, &style, 50).unwrap();
+        let sans = voir(&Tache::nouvelle(source.clone()));
+        assert!(voir(&choisir(&source, &[2])) == sans);
+    }
 }

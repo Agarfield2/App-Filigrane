@@ -26,6 +26,7 @@ fn tache(source: &Path, zones: &[(u32, Zone)]) -> Tache {
         graine: 7,
         zones: toutes,
         empreinte: None,
+        pages: None,
     }
 }
 

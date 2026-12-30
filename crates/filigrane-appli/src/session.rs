@@ -117,6 +117,7 @@ impl Fichier {
             graine: self.graine,
             zones: self.vu.zones.clone(),
             empreinte: Some(self.graine),
+            pages: None,
         }
     }
 }

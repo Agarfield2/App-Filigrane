@@ -12,8 +12,8 @@ use rayon::prelude::*;
 
 use crate::{
     assembler_pdf, enregistrer, filigraner, filigraner_pdf, masquer, normaliser_texte, Document,
-    Erreur, Moteur, Motif, OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style, Zone,
-    Zones,
+    Erreur, Moteur, Motif, OptionsEtat, PageImage, PageJpeg, Pages, ParametresRendu, Police, Style,
+    Zone, Zones,
 };
 
 /// Pages en mémoire et calculées en même temps.
@@ -27,9 +27,11 @@ pub struct Tache {
     pub graine: u64,
     /// Parties à noircir. Refusées en style simple, qui garderait le texte dessous.
     pub zones: Zones,
-    /// Empreinte du contenu sur lequel les zones ont été placées. Un fichier à zones
-    /// qui ne la vérifie plus est refusé.
+    /// Empreinte du contenu sur lequel les zones ont été placées et les pages choisies.
+    /// Un fichier à zones ou à pages choisies qui ne la vérifie plus est refusé.
     pub empreinte: Option<u64>,
+    /// Pages du résultat, numérotées à partir de zéro ; `None` : toutes.
+    pub pages: Option<Pages>,
 }
 
 impl Tache {
@@ -46,6 +48,7 @@ impl Tache {
             graine,
             zones: Zones::new(),
             empreinte: Some(graine),
+            pages: None,
         }
     }
 
@@ -57,11 +60,13 @@ impl Tache {
         self.zones.values().any(|z| !z.is_empty())
     }
 
-    /// Des zones placées sur un autre contenu pourraient tomber à côté.
+    /// Sur un autre contenu, des zones pourraient tomber à côté, et les numéros
+    /// désigner d'autres pages.
     fn verifier_contenu(&self) -> Result<(), Erreur> {
         match self.empreinte {
             Some(attendue)
-                if self.a_des_zones() && empreinte(&std::fs::read(&self.source)?) != attendue =>
+                if (self.a_des_zones() || self.pages.is_some())
+                    && empreinte(&std::fs::read(&self.source)?) != attendue =>
             {
                 Err(Erreur::FichierModifie)
             }
@@ -128,15 +133,18 @@ pub fn traiter_lot(
                     signaler(Evenement::Page { index, page });
                     Ok(())
                 };
-                filigraner_pdf(
-                    moteur,
-                    &tache.source,
-                    mdp,
-                    opt,
-                    &police,
-                    None,
-                    &mut avant_page,
-                )
+                tache.verifier_contenu().and_then(|()| {
+                    filigraner_pdf(
+                        moteur,
+                        &tache.source,
+                        mdp,
+                        tache.pages.as_ref(),
+                        opt,
+                        &police,
+                        None,
+                        &mut avant_page,
+                    )
+                })
             }
         }
         .and_then(|pdf| {
@@ -304,6 +312,8 @@ pub fn apercu_garde(
                 moteur,
                 &tache.source,
                 mdp,
+                // L'aperçu montre toutes les pages, même retirées
+                None,
                 opt,
                 &police,
                 seulement,
@@ -357,15 +367,23 @@ fn aplatir(
     tache.verifier_contenu()?;
     let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
     let total = doc.nombre_pages();
+    // Numéros d'origine : le filigrane et les zones restent ceux de l'aperçu
+    let gardees: Vec<u32> = match &tache.pages {
+        Some(pages) if pages.last().is_none_or(|derniere| *derniere >= total) => {
+            return Err(Erreur::PagesInvalides);
+        }
+        Some(pages) => pages.iter().copied().collect(),
+        None => (0..total).collect(),
+    };
     signaler(Evenement::Debut {
         index,
-        pages: total,
+        pages: gardees.len() as u32,
     });
 
-    let mut finies = Vec::with_capacity(total as usize);
-    for debut in (0..total).step_by(PAGES_PARALLELES as usize) {
+    let mut finies = Vec::with_capacity(gardees.len());
+    for numeros in gardees.chunks(PAGES_PARALLELES as usize) {
         let mut groupe = Vec::new();
-        for page in debut..total.min(debut + PAGES_PARALLELES) {
+        for &page in numeros {
             if annuler.load(Ordering::Relaxed) {
                 return Err(Erreur::Annule);
             }
