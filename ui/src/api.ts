@@ -1,7 +1,7 @@
 // Appels au moteur. Les fichiers y sont désignés par un numéro, jamais par un chemin.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { Apparence, Bilan, Fichier, Saisie } from "./etat";
+import type { Apparence, Bilan, Fichier, Saisie, Zone } from "./etat";
 
 export interface Message {
   code: string;
@@ -29,6 +29,12 @@ export const oublierChemin = (quoi: Quoi) => invoke<void>("oublier_chemin", { qu
 /** `fin` : à la finesse du résultat, pour zoomer. */
 export const apercu = (id: number, page: number, reglages: Reglages, fin: boolean) =>
   invoke<ArrayBuffer>("apercu", { id, page, reglages, fin });
+export const definirZones = (id: number, page: number, zones: Zone[]) =>
+  invoke<Fichier>("definir_zones", { id, page, zones });
+export const repeterZones = (id: number, page: number, portee: "pages" | "fichiers") =>
+  invoke<{ fichiers: Fichier[]; ignores: number }>("repeter_zones", { id, page, portee });
+/** `null` : les zones de tous les fichiers. */
+export const effacerZones = (id: number | null) => invoke<Fichier[]>("effacer_zones", { id });
 export const annuler = () => invoke<void>("annuler");
 export const ouvrirDossier = () => invoke<void>("ouvrir_dossier");
 export const voirLicences = () => invoke<void>("voir_licences");

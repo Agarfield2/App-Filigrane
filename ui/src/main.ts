@@ -1,7 +1,7 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer,
+  type Zone, DernierSeulement, Envois, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, resumer,
 } from "./etat";
 import { creerVue } from "./vue";
 
@@ -74,7 +74,7 @@ const DEPART: Apparence = {
 const vue = creerVue({ surZoom: () => {
   // Plus de détails seulement une fois la page agrandie
   if (vue.zoom() > 1 !== fin) rafraichirApercu(300);
-} });
+}, surZones: (zones) => changerZones(zones) });
 /** Finesse du dernier aperçu demandé. */
 let fin = false;
 const cle = (id: number, numero: number) => `${id}:${numero}`;
@@ -83,10 +83,60 @@ interface DemandeApercu { id: number; page: number; reglages: api.Reglages; fin:
 interface ApercuRecu { octets: ArrayBuffer; cle: string }
 
 const apercus = new DernierSeulement<DemandeApercu, ApercuRecu>(
-  async (d) => ({ octets: await api.apercu(d.id, d.page, d.reglages, d.fin), cle: cle(d.id, d.page) }),
+  // Les zones d'abord : un aperçu sans elles montrerait ce qu'elles cachent
+  async (d) => (await envois.calmer(), { octets: await api.apercu(d.id, d.page, d.reglages, d.fin), cle: cle(d.id, d.page) }),
   (recu) => vue.montrer(recu.octets, recu.cle),
   (erreur) => vue.vider(api.lireErreur(erreur)),
 );
+
+// ---------- Zones masquées ----------
+
+const envois = new Envois();
+/** Dernier envoi de chaque page, avec les zones que le moteur a acceptées avant lui. */
+const enAttente = new Map<string, { envoi: symbol; acceptees: Zone[] }>();
+/** Une répétition ou un effacement est en cours. */
+let zonesFigees = false;
+
+const zonesDe = (id: number, numero: number) => fichiers.find((f) => f.id === id)?.zones[numero] ?? [];
+
+function noterZones(id: number, numero: number, zones: Zone[]): void {
+  fichiers = fichiers.map((f) => {
+    if (f.id !== id) return f;
+    const { [numero]: _, ...autres } = f.zones;
+    return { ...f, zones: zones.length > 0 ? { ...autres, [numero]: zones } : autres };
+  });
+}
+
+/** Affiche les zones tout de suite, puis les confie au moteur. */
+function changerZones(zones: Zone[]): void {
+  if (actif === null) return;
+  const [id, numero, envoi] = [actif, page, Symbol()];
+  const suivi = cle(id, numero);
+  enAttente.set(suivi, { envoi, acceptees: enAttente.get(suivi)?.acceptees ?? zonesDe(id, numero) });
+  noterZones(id, numero, zones);
+  resultats.clear();
+  apercus.oublier();
+  envois.ajouter(async () => {
+    const attente = enAttente.get(suivi)!;
+    try {
+      await api.definirZones(id, numero, zones);
+      attente.acceptees = zones;
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    } finally {
+      const dernier = enAttente.get(suivi)!;
+      dernier.acceptees = attente.acceptees;
+      if (dernier.envoi === envoi) {
+        enAttente.delete(suivi);
+        noterZones(id, numero, dernier.acceptees);
+      }
+      afficher();
+    }
+  });
+  afficher();
+  rafraichirApercu();
+}
 
 let minuterie: number | undefined;
 
@@ -128,7 +178,10 @@ function detail(f: Fichier): HTMLElement {
   if (f.photo && lireUsage() === "interne") {
     return creer("small", { textContent: "Photo : ignorée, ce choix n'accepte que les PDF" });
   }
-  return creer("small", { textContent: f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}` });
+  const nature = f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}`;
+  const zones = nombreZones(f);
+  const masquees = zones > 0 ? ` · ${zones} zone${zones > 1 ? "s" : ""} masquée${zones > 1 ? "s" : ""}` : "";
+  return creer("small", { textContent: nature + masquees });
 }
 
 function ligneMotDePasse(f: Fichier): HTMLFormElement {
@@ -187,6 +240,12 @@ function afficherReglages(): void {
   $("avertissement").hidden = usage === "identite";
   document.querySelectorAll<HTMLElement>(".interne").forEach((e) => (e.hidden = usage !== "interne"));
   document.querySelectorAll<HTMLElement>(".identite").forEach((e) => (e.hidden = usage !== "identite"));
+  if (usage === "interne") vue.masquage(false);
+  if (actif === null) {
+    vue.zones([], "", false);
+  } else {
+    vue.zones(zonesDe(actif, page), cle(actif, page), usage === "identite" && !occupe && !zonesFigees);
+  }
   $("bloc-couleur").hidden = champ("teinte").value !== "choix";
   $("nom-taille").textContent = logo && usage === "interne" ? "Largeur (points)" : "Taille (points)";
 
@@ -225,9 +284,10 @@ function selectionner(id: number | null, numero = 0): void {
 }
 
 function recevoir(liste: Fichier[]): void {
-  const connus = new Set(fichiers.map((f) => f.id));
+  const connus = new Map(fichiers.map((f) => [f.id, f]));
   const nouveau = liste.find((f) => !connus.has(f.id));
-  fichiers = liste;
+  // Des zones en route vers le moteur manquent encore dans sa liste
+  fichiers = enAttente.size > 0 ? liste.map((f) => ({ ...f, zones: connus.get(f.id)?.zones ?? f.zones })) : liste;
   if (nouveau) selectionner(nouveau.id);
   else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
   else afficher();
@@ -249,6 +309,8 @@ async function proteger(): Promise<void> {
   let pages = 0;
   const nom = (id: number) => fichiers.find((f) => f.id === id)?.nom ?? "";
   try {
+    // Jamais de résultat auquel il manquerait une zone tracée
+    await envois.attendre();
     const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, (p) => {
       switch (p.type) {
         case "debut":

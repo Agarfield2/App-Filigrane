@@ -1,10 +1,13 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
-import { type Fichier, DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, prochainZoom, resumer } from "./etat";
+import {
+  type Fichier, DernierSeulement, Envois, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
+  prochainZoom, resumer, tracer,
+} from "./etat";
 import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
-  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, ...surcharge,
+  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, zones: {}, ...surcharge,
 });
 const saisie = { motif: "Location", destinataire: "", date: "29/12/2026", libre: "" };
 const base = { fichiers: [fichier()], saisie, usage: "identite" as const, logo: false };
@@ -101,4 +104,58 @@ test("le zoom avance par paliers, sans dépasser", () => {
   expect(prochainZoom(4, 1)).toBe(4);
   expect(prochainZoom(1, -1)).toBe(1);
   expect(prochainZoom(1.5, -1)).toBe(1.25);
+});
+
+const zone = { x0: 0.1, y0: 0.1, x1: 0.5, y1: 0.5 };
+
+describe("tracé d'une zone", () => {
+  const cadre = { left: 100, top: 50, width: 200, height: 400 };
+  const verifier = (obtenue: ReturnType<typeof tracer>, attendue: typeof zone) => {
+    for (const cote of ["x0", "y0", "x1", "y1"] as const) expect(obtenue![cote]).toBeCloseTo(attendue[cote]);
+  };
+  test("dans les deux sens", () => {
+    verifier(tracer({ x: 120, y: 90 }, { x: 200, y: 250 }, cadre), zone);
+    verifier(tracer({ x: 200, y: 250 }, { x: 120, y: 90 }, cadre), zone);
+  });
+  test("relâché hors de la page", () => {
+    verifier(tracer({ x: 120, y: 90 }, { x: 999, y: 999 }, cadre), { ...zone, x1: 1, y1: 1 });
+  });
+  test("trop petit pour être voulu", () => {
+    expect(tracer({ x: 120, y: 90 }, { x: 123, y: 200 }, cadre)).toBeNull();
+  });
+});
+
+test("compte les zones de toutes les pages", () => {
+  expect(nombreZones(fichier({ zones: { 0: [zone, zone], 3: [zone] } }))).toBe(3);
+});
+
+test("« Autre PDF » est bloqué tant qu'il reste des zones", () => {
+  const fichiers = [fichier({ photo: true, zones: { 0: [zone] } }), fichier()];
+  expect(blocage({ ...base, fichiers, usage: "interne" })).toMatch(/zones masquées/);
+  expect(blocage({ ...base, fichiers })).toBeNull();
+});
+
+describe("envois des zones", () => {
+  test("l'un après l'autre", async () => {
+    const journal: string[] = [];
+    const envois = new Envois();
+    for (const nom of ["a", "b"]) {
+      envois.ajouter(async () => {
+        journal.push(`${nom} part`);
+        await new Promise((ok) => setTimeout(ok, 5));
+        journal.push(`${nom} arrive`);
+      });
+    }
+    await envois.attendre();
+    expect(journal).toEqual(["a part", "a arrive", "b part", "b arrive"]);
+  });
+  test("un échec est signalé une fois et n'arrête pas les suivants", async () => {
+    const envois = new Envois();
+    const suivant = vi.fn(async () => {});
+    envois.ajouter(() => Promise.reject(new Error("refus")));
+    envois.ajouter(suivant);
+    await expect(envois.attendre()).rejects.toThrow("refus");
+    expect(suivant).toHaveBeenCalledOnce();
+    await expect(envois.attendre()).resolves.toBeUndefined();
+  });
 });

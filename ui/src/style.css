@@ -90,6 +90,17 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 }
 #feuille:active { cursor: grabbing; }
 #page { display: block; width: 100%; height: 100%; }
+#masquer { margin-right: auto; }
+#masquer[aria-pressed="true"] { background: var(--bleu); border-color: var(--bleu); color: var(--sur-bleu); }
+.masquage #feuille, .masquage #feuille:active { cursor: crosshair; }
+#calque { position: absolute; inset: 0; }
+#calque div { position: absolute; outline: 1px solid var(--bleu); }
+/* Noir tout de suite ; ensuite, le noir visible est celui du moteur */
+#calque .opaque { background: #000; }
+#calque button {
+  position: absolute; top: 50%; right: 0; transform: translateY(-50%); min-height: 0;
+  width: 22px; height: 22px; padding: 0; line-height: 1; border-radius: 50%; z-index: 1;
+}
 #apercu-message {
   position: absolute; inset: 0; display: grid; place-items: center; padding: 14px;
   text-align: center; pointer-events: none;

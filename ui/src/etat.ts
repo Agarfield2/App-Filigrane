@@ -2,6 +2,9 @@
 
 export type Usage = "identite" | "interne";
 
+/** Rectangle masqué, en parts de la page : (0, 0) en haut à gauche, (1, 1) en bas à droite. */
+export interface Zone { x0: number; y0: number; x1: number; y1: number }
+
 export interface Fichier {
   id: number;
   nom: string;
@@ -9,6 +12,8 @@ export interface Fichier {
   pages: number;
   etat: "pret" | "mot_de_passe" | "erreur";
   message: string | null;
+  /** Zones de chaque page, numérotée dès 0. */
+  zones: Record<number, Zone[]>;
 }
 
 export interface Saisie {
@@ -49,6 +54,10 @@ interface Situation {
 export function blocage({ fichiers, saisie, usage, logo }: Situation): string | null {
   if (fichiers.length === 0) return "Ajoute un fichier pour commencer.";
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
+  // Photos comprises : leurs zones ne doivent pas se perdre sans prévenir
+  if (usage === "interne" && fichiers.some((f) => nombreZones(f) > 0)) {
+    return "Les zones masquées demandent le choix « Pièce d'identité, justificatif ». Reviens à ce choix ou efface-les.";
+  }
   if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
   if (!compatibles.some((f) => f.etat === "pret")) {
     return compatibles.some((f) => f.etat === "mot_de_passe")
@@ -58,6 +67,52 @@ export function blocage({ fichiers, saisie, usage, logo }: Situation): string | 
   const texte = [saisie.motif, saisie.destinataire, saisie.libre].some((t) => t.trim() !== "");
   if (!texte && !(logo && usage === "interne")) return "Indique un destinataire ou un motif.";
   return null;
+}
+
+export const nombreZones = (f: Fichier) =>
+  Object.values(f.zones).reduce((total, zones) => total + zones.length, 0);
+
+export interface Point { x: number; y: number }
+export interface Cadre { left: number; top: number; width: number; height: number }
+
+/** En dessous, c'est un clic qui a bougé. En pixels à l'écran. */
+const COTE_MINIMUM = 5;
+
+/** Zone entre deux points de l'écran, bornée à la page. `null` si elle est trop petite. */
+export function tracer(depart: Point, fin: Point, cadre: Cadre): Zone | null {
+  const part = (valeur: number, debut: number, taille: number) =>
+    Math.min(1, Math.max(0, (valeur - debut) / taille));
+  const xs = [depart.x, fin.x].map((x) => part(x, cadre.left, cadre.width));
+  const ys = [depart.y, fin.y].map((y) => part(y, cadre.top, cadre.height));
+  const zone = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  const assez = (zone.x1 - zone.x0) * cadre.width >= COTE_MINIMUM
+    && (zone.y1 - zone.y0) * cadre.height >= COTE_MINIMUM;
+  return assez ? zone : null;
+}
+
+/** Envois l'un après l'autre, dans l'ordre. */
+export class Envois {
+  private suite: Promise<void> = Promise.resolve();
+  private echec: { erreur: unknown } | null = null;
+
+  ajouter(envoi: () => Promise<void>): void {
+    this.suite = this.suite.then(envoi).catch((erreur: unknown) => {
+      this.echec ??= { erreur };
+    });
+  }
+
+  /** Attend la fin des envois, réussis ou non. */
+  calmer(): Promise<void> {
+    return this.suite;
+  }
+
+  /** Rejette si un envoi a échoué depuis le dernier appel. */
+  async attendre(): Promise<void> {
+    await this.suite;
+    const echec = this.echec;
+    this.echec = null;
+    if (echec) throw echec.erreur;
+  }
 }
 
 /** Un seul calcul à la fois ; seule la dernière demande est affichée. */

@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use filigrane_appli::{
     enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu, Message,
-    Progression, Reglages, Session,
+    Portee, Progression, Reglages, Repetition, Session,
 };
+use filigrane_core::Zone;
 use tauri::ipc::{Channel, Response};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
@@ -111,6 +112,31 @@ pub async fn definir_mot_de_passe(
         session.definir_mot_de_passe(id, &mot_de_passe)
     })
     .await
+}
+
+#[tauri::command]
+pub fn definir_zones(
+    etat: State<Application>,
+    id: u32,
+    page: u32,
+    zones: Vec<Zone>,
+) -> Reponse<FichierVu> {
+    etat.session()?.definir_zones(id, page, &zones)
+}
+
+#[tauri::command]
+pub fn repeter_zones(
+    etat: State<Application>,
+    id: u32,
+    page: u32,
+    portee: Portee,
+) -> Reponse<Repetition> {
+    etat.session()?.repeter_zones(id, page, portee)
+}
+
+#[tauri::command]
+pub fn effacer_zones(etat: State<Application>, id: Option<u32>) -> Reponse<Vec<FichierVu>> {
+    Ok(etat.session()?.effacer_zones(id))
 }
 
 fn lire_choix(quoi: &str) -> Reponse<Choix> {

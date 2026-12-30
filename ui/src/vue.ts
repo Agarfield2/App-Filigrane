@@ -1,5 +1,5 @@
-// La page affichée : zoom et déplacement. Tout ce qui touche à #cadre est ici.
-import { PALIERS, prochainZoom } from "./etat";
+// La page affichée : zoom, déplacement et tracé des zones. Tout ce qui touche à #cadre est ici.
+import { type Zone, PALIERS, prochainZoom, tracer } from "./etat";
 
 export interface Vue {
   /** `cle` identifie le fichier et la page de l'image : « id:page ». */
@@ -11,6 +11,12 @@ export interface Vue {
   decrire(texte: string): void;
   zoom(): number;
   remettreZoom(): void;
+  /**
+   * Zones de la page `cle`. Rien ne s'affiche ni ne se trace tant qu'une autre page est
+   * visible : la zone tomberait sur une page que la personne ne voit pas.
+   */
+  zones(liste: Zone[], cle: string, modifiable: boolean): void;
+  masquage(actif: boolean): void;
 }
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -20,7 +26,7 @@ const MARGE = 14;
 /** Course de la molette qui vaut un palier. */
 const CRAN = 60;
 
-export function creerVue(actions: { surZoom(): void }): Vue {
+export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): void }): Vue {
   const cadre = $("cadre");
   const feuille = $("feuille");
   const image = $<HTMLImageElement>("page");
@@ -28,11 +34,26 @@ export function creerVue(actions: { surZoom(): void }): Vue {
   const plus = $<HTMLButtonElement>("zoom-plus");
   const moins = $<HTMLButtonElement>("zoom-moins");
   const valeur = $<HTMLButtonElement>("zoom-valeur");
+  const calque = $("calque");
+  const masquer = $<HTMLButtonElement>("masquer");
 
   let zoom = 1;
   /** Page réellement visible, `null` sans image. */
   let visible: string | null = null;
   let adresse: string | null = null;
+
+  let enMasquage = false;
+  let liste: Zone[] = [];
+  /** Page à laquelle appartient `liste`. */
+  let cleZones: string | null = null;
+  let modifiable = false;
+  /** Vrai tant que l'image du moteur ne contient pas encore les derniers rectangles. */
+  let opaque = false;
+  /** Nombre de changements de zones, pour reconnaître une image partie avant le dernier. */
+  let tracees = 0;
+  let depart: { x: number; y: number } | null = null;
+  const ebauche = document.createElement("div");
+  ebauche.className = "opaque";
 
   function dimensionner(): void {
     if (visible === null) return;
@@ -51,6 +72,59 @@ export function creerVue(actions: { surZoom(): void }): Vue {
     moins.disabled = visible === null || zoom === PALIERS[0];
     plus.disabled = visible === null || zoom === PALIERS[PALIERS.length - 1];
   }
+
+  function placer(bloc: HTMLElement, zone: Zone): void {
+    bloc.style.left = `${zone.x0 * 100}%`;
+    bloc.style.top = `${zone.y0 * 100}%`;
+    bloc.style.width = `${(zone.x1 - zone.x0) * 100}%`;
+    bloc.style.height = `${(zone.y1 - zone.y0) * 100}%`;
+  }
+
+  function dessinerZones(): void {
+    const blocs = visible !== null && visible === cleZones ? liste.map((zone, i) => {
+      const bloc = document.createElement("div");
+      bloc.classList.toggle("opaque", opaque);
+      placer(bloc, zone);
+      if (modifiable) {
+        const retirer = document.createElement("button");
+        retirer.type = "button";
+        retirer.textContent = "✕";
+        retirer.setAttribute("aria-label", `Retirer la zone ${i + 1}`);
+        retirer.addEventListener("click", () => {
+          masquer.focus();
+          changer(liste.filter((_, j) => j !== i));
+        });
+        bloc.append(retirer);
+      }
+      return bloc;
+    }) : [];
+    calque.replaceChildren(...blocs);
+  }
+
+  function changer(zones: Zone[]): void {
+    liste = zones;
+    opaque = true;
+    tracees++;
+    dessinerZones();
+    actions.surZones(zones);
+  }
+
+  function abandonner(): void {
+    depart = null;
+    ebauche.remove();
+  }
+
+  function basculer(actif: boolean): void {
+    enMasquage = actif;
+    abandonner();
+    masquer.setAttribute("aria-pressed", String(actif));
+    cadre.classList.toggle("masquage", actif);
+  }
+
+  masquer.addEventListener("click", () => basculer(!enMasquage));
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && enMasquage) basculer(false);
+  });
 
   function oublierImage(): void {
     if (adresse) URL.revokeObjectURL(adresse);
@@ -92,17 +166,42 @@ export function creerVue(actions: { surZoom(): void }): Vue {
 
   let prise: { x: number; y: number; gauche: number; haut: number } | null = null;
   feuille.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
+    if (enMasquage) {
+      if (!modifiable || visible !== cleZones) return;
+      depart = { x: e.clientX, y: e.clientY };
+      feuille.setPointerCapture(e.pointerId);
+      return;
+    }
     prise = { x: e.clientX, y: e.clientY, gauche: cadre.scrollLeft, haut: cadre.scrollTop };
     feuille.setPointerCapture(e.pointerId);
   });
   feuille.addEventListener("pointermove", (e) => {
+    if (depart) {
+      const zone = tracer(depart, { x: e.clientX, y: e.clientY }, feuille.getBoundingClientRect());
+      if (zone) {
+        placer(ebauche, zone);
+        calque.append(ebauche);
+      } else {
+        ebauche.remove();
+      }
+      return;
+    }
     if (!prise) return;
     cadre.scrollLeft = prise.gauche + prise.x - e.clientX;
     cadre.scrollTop = prise.haut + prise.y - e.clientY;
   });
   // Émis à la fin de tout geste, même interrompu
-  feuille.addEventListener("lostpointercapture", () => (prise = null));
+  feuille.addEventListener("lostpointercapture", () => {
+    prise = null;
+    abandonner();
+  });
+  feuille.addEventListener("pointerup", (e) => {
+    if (!depart) return;
+    const zone = tracer(depart, { x: e.clientX, y: e.clientY }, feuille.getBoundingClientRect());
+    abandonner();
+    if (zone) changer([...liste, zone]);
+  });
 
   new ResizeObserver(dimensionner).observe(cadre);
   afficher();
@@ -110,14 +209,17 @@ export function creerVue(actions: { surZoom(): void }): Vue {
   return {
     montrer(octets, cle) {
       oublierImage();
+      const connues = tracees;
       const nouvelle = URL.createObjectURL(new Blob([octets], { type: "image/jpeg" }));
       adresse = nouvelle;
       image.onload = () => {
         if (adresse !== nouvelle) return;
         visible = cle;
         message.textContent = "";
+        if (connues === tracees) opaque = false;
         afficher();
         dimensionner();
+        dessinerZones();
       };
       image.src = nouvelle;
     },
@@ -134,6 +236,14 @@ export function creerVue(actions: { surZoom(): void }): Vue {
     decrire(texte) {
       image.alt = texte;
     },
+    zones(nouvelles, cle, permis) {
+      // Page changée ou traitement lancé pendant un tracé : il n'a plus de sens
+      if (cle !== cleZones || !permis) abandonner();
+      [liste, cleZones, modifiable] = [nouvelles, cle, permis];
+      masquer.disabled = !permis;
+      dessinerZones();
+    },
+    masquage: basculer,
     zoom: () => zoom,
     remettreZoom() {
       zoom = 1;
