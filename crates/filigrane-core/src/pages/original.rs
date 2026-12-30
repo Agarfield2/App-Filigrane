@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use super::emplacement::refuser_debords;
 use super::lecture::parcourir;
 use super::{decoder, heriter, morceaux, refus, Pages, CONTENU_MAX};
 use crate::Erreur;
@@ -31,6 +32,7 @@ pub(super) fn examiner(octets: &[u8], garder: &Pages, total: u32) -> Result<Orig
         return Err(Erreur::PagesImpossibles);
     }
     refuser_planches(&doc, garder, total)?;
+    refuser_debords(&doc, garder)?;
     Ok(Original {
         perimees: apparences_perimees(&doc, catalogue),
         images_jbig2: images_jbig2(&doc)?,
@@ -220,7 +222,11 @@ fn usages(
 }
 
 /// Cadre comparable : deux coins opposés, quel que soit leur ordre d'origine.
-fn cotes(doc: &Document, page: &Dictionary, cle: &[u8]) -> Result<Option<[u32; 4]>, Erreur> {
+pub(super) fn cotes(
+    doc: &Document,
+    page: &Dictionary,
+    cle: &[u8],
+) -> Result<Option<[u32; 4]>, Erreur> {
     let Ok(cadre) = page.get_deref(cle, doc).and_then(Object::as_array) else {
         return Ok(None);
     };
@@ -239,7 +245,7 @@ fn cotes(doc: &Document, page: &Dictionary, cle: &[u8]) -> Result<Option<[u32; 4
 
 /// Noms des objets affichés par un simple emballage, comme `q /Fm0 Do Q`, commun à
 /// beaucoup de pages. `None` si le flux contient autre chose.
-fn emballage(contenu: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub(super) fn emballage(contenu: &[u8]) -> Option<Vec<Vec<u8>>> {
     // Un commentaire peut contenir n'importe quel texte
     if contenu.len() > EMBALLAGE_MAX || contenu.contains(&b'%') {
         return None;
@@ -261,11 +267,11 @@ fn emballage(contenu: &[u8]) -> Option<Vec<Vec<u8>>> {
 }
 
 /// Contenu décodé, ou tel quel si `lopdf` ne sait pas le décoder.
-fn clair(flux: &Stream) -> Vec<u8> {
+pub(super) fn clair(flux: &Stream) -> Vec<u8> {
     decoder(flux, CONTENU_MAX).unwrap_or_else(|_| flux.content.clone())
 }
 
-fn empreinte(valeur: &(impl Hash + ?Sized)) -> u64 {
+pub(super) fn empreinte(valeur: &(impl Hash + ?Sized)) -> u64 {
     let mut calcul = DefaultHasher::new();
     valeur.hash(&mut calcul);
     calcul.finish()

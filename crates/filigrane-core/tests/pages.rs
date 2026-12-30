@@ -773,6 +773,320 @@ fn symboles_jbig2_partages_refuses() {
     assert!(contient(&copie, "SYMBOLES-1") && !contient(&copie, "SYMBOLES-2"));
 }
 
+/// Une page de 200 × 200 par contenu. `objet` donne ce que chacune appelle `/O`.
+fn placer(contenus: &[&str], objet: impl Fn(&mut Pdf, usize) -> ObjectId) -> Vec<u8> {
+    let mut doc = nouveau();
+    let pages = contenus
+        .iter()
+        .enumerate()
+        .map(|(i, contenu)| {
+            let contenu = doc.add_object(flux(dictionary! {}, *contenu));
+            let objets = dictionary! { "O" => objet(&mut doc, i) };
+            dictionary! {
+                "Contents" => contenu, "Resources" => dictionary! { "XObject" => objets },
+            }
+        })
+        .collect();
+    assembler(doc, pages, dictionary! {})
+}
+
+/// Le même objet pour toutes les pages.
+fn partage(objet: Stream) -> impl Fn(&mut Pdf, usize) -> ObjectId {
+    let connu = std::cell::Cell::new(None);
+    move |doc, _| {
+        let id = connu.get().unwrap_or_else(|| doc.add_object(objet.clone()));
+        connu.set(Some(id));
+        id
+    }
+}
+
+/// Image de 600 de haut, dont chaque page montre un tiers, comme les navigateurs.
+const TIERS: [&str; 3] = [
+    "q 180 0 0 600 10 -400 cm /O Do Q",
+    "q 180 0 0 600 10 -200 cm /O Do Q",
+    "q 180 0 0 600 10 0 cm /O Do Q",
+];
+
+fn verifier_choix_refuses(nom: &str, pdf: &[u8], choix: &[&[u32]]) {
+    for garder in choix {
+        let resultat = extraire(pdf.to_vec(), garder).map(|_| ());
+        assert!(
+            matches!(resultat, Err(Erreur::PagesImpossibles)),
+            "{nom}, {garder:?} : {resultat:?}"
+        );
+    }
+}
+
+#[test]
+fn image_etalee_refusee() {
+    let pdf = placer(&TIERS, partage(image("IMAGE-1")));
+    verifier_choix_refuses("début, milieu, fin", &pdf, &[&[0], &[1], &[2], &[0, 1]]);
+    // Rien n'est retiré de ce que l'image montre
+    assert!(extraire(pdf, &[0, 1, 2]).is_ok());
+}
+
+#[test]
+fn image_etalee_en_plusieurs_exemplaires_refusee() {
+    let pdf = placer(&TIERS, |doc, i| {
+        let mut exemplaire = image("IMAGE-1");
+        exemplaire.dict.set("Height", 100);
+        let mut octets = exemplaire.content.clone();
+        octets.resize(800, 0);
+        exemplaire.set_content(octets);
+        if i == 1 {
+            exemplaire.compress().unwrap();
+            assert!(exemplaire.content.len() < 800);
+        }
+        doc.add_object(exemplaire)
+    });
+    verifier_choix_refuses("copies", &pdf, &[&[0], &[1], &[2]]);
+}
+
+/// Formulaire haut de 600, avec l'image dans ses propres ressources.
+fn formulaire_haut(doc: &mut Pdf, image: ObjectId, contenu: &str, matrice: [i64; 6]) -> ObjectId {
+    let objets = dictionary! { "Im1" => image };
+    doc.add_object(flux(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "BBox" => cadre([0, 0, 200, 600]),
+            "Matrix" => matrice.map(Object::from).to_vec(),
+            "Resources" => dictionary! { "XObject" => objets },
+        },
+        contenu,
+    ))
+}
+
+#[test]
+fn image_etalee_dans_un_formulaire_refusee() {
+    let dessin = "q 180 0 0 600 10 0 cm /Im1 Do Q";
+    let connu = partage(image("IMAGE-1"));
+    // Le décalage est écrit dans la page, sur un seul formulaire
+    let unique = std::cell::Cell::new(None);
+    let pages = pages_decalees();
+    let pdf = placer(&pages.each_ref().map(String::as_str), |doc, i| {
+        let id = unique.get().unwrap_or_else(|| {
+            let im = connu(doc, i);
+            formulaire_haut(doc, im, dessin, [1, 0, 0, 1, 0, 0])
+        });
+        unique.set(Some(id));
+        id
+    });
+    verifier_choix_refuses("formulaire décalé", &pdf, &[&[0], &[1], &[2]]);
+
+    // Ou dans la matrice du formulaire de chaque page
+    let connu = partage(image("IMAGE-1"));
+    let pages = ["/O Do", "q /O Do Q", " q  /O Do Q"];
+    let pdf = placer(&pages, |doc, i| {
+        let im = connu(doc, i);
+        formulaire_haut(doc, im, dessin, [1, 0, 0, 1, 0, 200 * i as i64 - 400])
+    });
+    verifier_choix_refuses("matrice", &pdf, &[&[0], &[1], &[2]]);
+
+    // Sans image : le dessin du formulaire suffit
+    let texte = "BT /F1 24 Tf 20 500 Td (PUBLIC) Tj 0 -200 Td (SECRET) Tj ET";
+    let mut haut = formulaire(None, texte);
+    haut.dict.set("BBox", cadre([0, 0, 200, 600]));
+    let pages = pages_decalees();
+    let pdf = placer(&pages.each_ref().map(String::as_str), partage(haut));
+    verifier_choix_refuses("texte", &pdf, &[&[0], &[1], &[2]]);
+}
+
+fn pages_decalees() -> [String; 3] {
+    [-400, -200, 0].map(|y| format!("q 1 0 0 1 0 {y} cm /O Do Q"))
+}
+
+#[test]
+fn image_etalee_ailleurs_que_le_premier_dessin_refusee() {
+    let vignette = "q 20 0 0 60 10 10 cm /O Do Q";
+    let grandes = TIERS.map(|t| format!("{vignette} {t}"));
+    let pdf = placer(
+        &grandes.each_ref().map(String::as_str),
+        partage(image("IMAGE-1")),
+    );
+    verifier_choix_refuses("vignette d'abord", &pdf, &[&[0], &[1], &[2]]);
+    // `Q` rétablit l'emplacement, même après un `cm` hors de `q`
+    let imbriquee = "2 0 0 2 0 0 cm q q 9 0 0 9 0 0 cm Q 90 0 0 300 5 -200 cm /O Do Q";
+    let pdf = placer(&[imbriquee, TIERS[1]], partage(image("IMAGE-1")));
+    verifier_choix_refuses("cm imbriqués", &pdf, &[&[0], &[1]]);
+}
+
+#[test]
+fn image_etalee_par_un_detour_refusee() {
+    // Le cadre visible change, pas l'emplacement
+    let mut doc = nouveau();
+    let im = doc.add_object(image("IMAGE-1"));
+    let pages = (0..2)
+        .map(|n| {
+            let contenu = format!("q 200 0 0 400 0 0 cm /O Do Q % {n}");
+            dictionary! {
+                "Contents" => doc.add_object(flux(dictionary! {}, contenu)),
+                "MediaBox" => cadre([0, 0, 200, 400]),
+                "CropBox" => cadre([0, 200 * n, 200, 200 * n + 200]),
+                "Resources" => dictionary! { "XObject" => dictionary! { "O" => im } },
+            }
+        })
+        .collect();
+    let pdf = assembler(doc, pages, dictionary! {});
+    verifier_choix_refuses("rognage", &pdf, &[&[0], &[1]]);
+
+    // Motif, masque d'un état graphique ou apparence d'une annotation
+    for detour in ["motif", "masque", "annotation"] {
+        let mut doc = nouveau();
+        let im = doc.add_object(image("IMAGE-1"));
+        let pages = (0..2)
+            .map(|n| {
+                let y = -200 * n;
+                let objets = dictionary! { "XObject" => dictionary! { "Im1" => im } };
+                let dessin = format!("q 200 0 0 400 0 {y} cm /Im1 Do Q");
+                let mut forme = formulaire(None, &dessin);
+                forme.dict.set("Resources", objets);
+                let mut page = Dictionary::new();
+                let mut contenu = format!("0 0 {n} rg");
+                match detour {
+                    "motif" => {
+                        forme.dict.remove(b"Subtype");
+                        for (cle, valeur) in [
+                            ("PatternType", 1),
+                            ("PaintType", 1),
+                            ("TilingType", 1),
+                            ("XStep", 200),
+                            ("YStep", 200),
+                        ] {
+                            forme.dict.set(cle, valeur);
+                        }
+                        forme.dict.set("Type", "Pattern");
+                        let motifs = dictionary! { "P" => doc.add_object(forme) };
+                        page.set("Resources", dictionary! { "Pattern" => motifs });
+                        contenu += " /Pattern cs /P scn 0 0 200 200 re f";
+                    }
+                    "masque" => {
+                        let groupe = dictionary! { "S" => "Transparency", "CS" => "DeviceGray" };
+                        forme.dict.set("Group", groupe);
+                        let masque = dictionary! {
+                            "S" => "Luminosity", "G" => doc.add_object(forme),
+                        };
+                        let etats = dictionary! { "G" => dictionary! { "SMask" => masque } };
+                        page.set("Resources", dictionary! { "ExtGState" => etats });
+                        contenu += " /G gs 0 0 200 200 re f";
+                    }
+                    _ => {
+                        let apparence = doc.add_object(forme);
+                        let tampon = doc.add_object(dictionary! {
+                            "Type" => "Annot", "Subtype" => "Stamp", "F" => 4,
+                            "Rect" => cadre([0, 0, 200, 200]),
+                            "AP" => dictionary! { "N" => apparence },
+                        });
+                        page.set("Annots", vec![tampon.into()]);
+                    }
+                }
+                page.set("Contents", doc.add_object(flux(dictionary! {}, contenu)));
+                page
+            })
+            .collect();
+        let pdf = assembler(doc, pages, dictionary! {});
+        verifier_choix_refuses(detour, &pdf, &[&[0], &[1]]);
+    }
+
+    // Image écrite dans le contenu même de la page
+    let pages = [-200, 0]
+        .map(|y| format!("q 200 0 0 400 0 {y} cm BI /W 8 /H 1 /BPC 8 /CS /G ID IMAGE-22 EI Q"));
+    let pdf = placer(&pages.each_ref().map(String::as_str), partage(image("X")));
+    verifier_choix_refuses("image en ligne", &pdf, &[&[0], &[1]]);
+}
+
+#[test]
+fn emplacement_inconnu_refuse() {
+    // Emplacement illisible
+    let pdf = placer(&["q 1 0 0 cm /O Do Q", TIERS[2]], partage(image("IMAGE-1")));
+    verifier_choix_refuses("cm incomplet", &pdf, &[&[0], &[1]]);
+    // La page retirée ne se lit pas : elle peut montrer la même image
+    let pdf = placer(&[TIERS[0], "q Q ) /O Do"], partage(image("IMAGE-1")));
+    verifier_choix_refuses("page retirée illisible", &pdf, &[&[0]]);
+}
+
+#[test]
+fn formulaires_en_cascade_refuses() {
+    // Chaque niveau affiche dix fois le suivant : 10^12 dessins
+    let mut doc = nouveau();
+    let mut suivant = doc.add_object(image("IMAGE-1"));
+    for _ in 0..12 {
+        let mut forme = formulaire(None, &"1 0 0 1 9 0 cm /O Do ".repeat(10));
+        let objets = dictionary! { "O" => suivant };
+        forme
+            .dict
+            .set("Resources", dictionary! { "XObject" => objets });
+        suivant = doc.add_object(forme);
+    }
+    let page = dictionary! {
+        "Contents" => doc.add_object(flux(dictionary! {}, "/O Do")),
+        "Resources" => dictionary! { "XObject" => dictionary! { "O" => suivant } },
+    };
+    let pdf = assembler(doc, vec![page, dictionary! {}], dictionary! {});
+    verifier_refus("cascade", pdf);
+}
+
+#[test]
+fn images_partagees_ordinaires_acceptees() {
+    let logo = [
+        "q 50 0 0 50 10 140 cm /O Do Q",
+        "q 50 0 0 50 140 10 cm /O Do Q",
+        "q 80 0 0 80 60 60 cm /O Do Q",
+    ];
+    // Fond perdu, ou papier à en-tête, plus grand que la page
+    let fond = "q 300 0 0 300 -50 -50 cm /O Do Q";
+    let fonds = [1, 2, 3].map(|n| format!("{fond} 0 0 {n} 9 re f"));
+    // Le même fond, aux arrondis près
+    let arrondis = [
+        fond,
+        "q 300.01 0 0 299.99 -50.02 -50 cm /O Do Q",
+        "q 299.98 0 0 300 -49.99 -50.01 cm /O Do Q",
+    ];
+    // Débord d'imprimeur, un peu différent d'une page à l'autre
+    let debords = [
+        "q 208 0 0 208 -4 -4 cm /O Do Q",
+        "q 204 0 0 204 -2 -2 cm /O Do Q",
+        "q 200 0 0 200 0 0 cm /O Do Q",
+    ];
+    // Décor qui dépasse à deux endroits, les mêmes sur chaque page
+    let coins = [1, 2, 3].map(|n| {
+        format!("q 90 0 0 90 -40 -40 cm /O Do Q q 90 0 0 90 150 150 cm /O Do Q 0 0 {n} 9 re f")
+    });
+    // Seules des pages gardées s'en servent
+    let gardees = [TIERS[0], TIERS[1], "0 0 9 9 re f"];
+    for (nom, pages, choix) in [
+        ("logo", logo, &[&[0][..], &[1], &[2], &[0, 2]][..]),
+        (
+            "fond",
+            fonds.each_ref().map(String::as_str),
+            &[&[0], &[1], &[2]],
+        ),
+        ("arrondis", arrondis, &[&[0], &[1], &[2]]),
+        ("débord", debords, &[&[0], &[1], &[2]]),
+        (
+            "coins",
+            coins.each_ref().map(String::as_str),
+            &[&[0], &[1], &[2]],
+        ),
+        ("pages gardées", gardees, &[&[0, 1]]),
+    ] {
+        let pdf = placer(&pages, partage(image("IMAGE-1")));
+        for garder in choix {
+            let copie = extraire(pdf.clone(), garder);
+            let copie = copie.unwrap_or_else(|e| panic!("{nom}, {garder:?} : {e}"));
+            assert!(contient(&copie, "IMAGE-1"), "{nom}");
+        }
+    }
+
+    // Un même emballage, qui dépasse, autour d'une image propre à chaque page
+    let emballages = pages_decalees();
+    let pdf = placer(&emballages.each_ref().map(String::as_str), |doc, i| {
+        let im = doc.add_object(image(&format!("IMAGE-{}", i + 1)));
+        let dessin = "q 200 0 0 600 0 0 cm /Im1 Do Q";
+        formulaire_haut(doc, im, dessin, [1, 0, 0, 1, 0, 0])
+    });
+    let copie = extraire(pdf, &[1]).unwrap();
+    assert!(contient(&copie, "IMAGE-2") && !contient(&copie, "IMAGE-3"));
+}
+
 /// Police Type 3 commune à deux pages ; le glyphe `b` ne sert qu'à la seconde.
 fn police_dessinee(glyphe_b: &str) -> Vec<u8> {
     let mut doc = nouveau();

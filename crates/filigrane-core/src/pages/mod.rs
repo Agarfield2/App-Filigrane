@@ -6,6 +6,7 @@
 //! PDF est refusé.
 
 mod annotations;
+mod emplacement;
 mod lecture;
 mod original;
 
@@ -242,7 +243,7 @@ impl Nettoyage {
             page.set("Annots", gardees);
         }
 
-        let cites = noms_cites(&self.contenu(&page)?)?;
+        let cites = noms_cites(&contenu(&self.doc, &page)?)?;
         self.citer(&mut parcours, id, &cites.noms)?;
         while let Some((flux, appelant)) = parcours.a_lire.pop() {
             if !parcours.lus.insert((flux, appelant)) {
@@ -278,16 +279,6 @@ impl Nettoyage {
             .get_object(id)
             .and_then(Object::as_stream)
             .map_err(refus)
-    }
-
-    /// Contenu complet de la page, qui peut être réparti en plusieurs flux.
-    fn contenu(&self, page: &Dictionary) -> Result<Vec<u8>, Erreur> {
-        let mut contenu = Vec::new();
-        for (_, flux) in morceaux(&self.doc, page)? {
-            contenu.extend(decoder(flux, CONTENU_MAX.saturating_sub(contenu.len()))?);
-            contenu.push(b'\n');
-        }
-        Ok(contenu)
     }
 
     fn noms_du_flux(&mut self, id: ObjectId) -> Result<Rc<Cites>, Erreur> {
@@ -526,6 +517,16 @@ fn morceaux<'d>(
         }
     }
     Ok(flux)
+}
+
+/// Contenu complet de la page, qui peut être réparti en plusieurs flux.
+fn contenu(doc: &Document, page: &Dictionary) -> Result<Vec<u8>, Erreur> {
+    let mut contenu = Vec::new();
+    for (_, flux) in morceaux(doc, page)? {
+        contenu.extend(decoder(flux, CONTENU_MAX.saturating_sub(contenu.len()))?);
+        contenu.push(b'\n');
+    }
+    Ok(contenu)
 }
 
 fn decoder(flux: &Stream, limite: usize) -> Result<Vec<u8>, Erreur> {

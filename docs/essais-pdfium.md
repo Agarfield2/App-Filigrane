@@ -38,6 +38,11 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 - contenu commun à une page retirée, si le cadre ou les contenus qui le précèdent diffèrent
   (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté, ainsi
   qu'un petit contenu qui affiche un objet différent sur chaque page, comme pour les scans ;
+- image ou formulaire qui dépasse de la partie visible d'une page gardée, et qu'une page retirée
+  montre ailleurs : les navigateurs placent ainsi une image haute, entière, sur chaque page. Le
+  même objet enregistré plusieurs fois compte aussi. Un débord de 10 points (5 % du petit côté
+  sur une très petite page) est accepté, comme un fond placé au même endroit, à un point près.
+  Un emplacement impossible à calculer est refusé si une page retirée montre l'objet ;
 - dictionnaire de symboles JBIG2 commun à une image retirée ;
 - glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
 - contenu mal formé, de plus de 16 Mo par page une fois décompressé, ou dont une seule opération
@@ -45,8 +50,10 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 
 **Limites connues, non détectées :**
 
-- Une même grande image, ou un même formulaire, placé différemment sur chaque page. Rien ne le
-  distingue d'un logo : la partie hors de la page gardée reste dans le fichier.
+- Une image ou un formulaire découpé à l'intérieur de la page, sans en dépasser : rien ne le
+  distingue d'un logo, et la partie cachée reste dans le fichier.
+- Une image qui dépasse d'une page gardée sans servir à une page retirée, ou au même endroit : sa
+  partie hors de la page reste dans le fichier.
 - Une planche recopiée en entier dans chaque page, avec le décalage écrit dans le même flux : les
   flux ne sont alors plus identiques.
 - Une police incorporée garde la forme des caractères de tout le document, mais pas son texte.
