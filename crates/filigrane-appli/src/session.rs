@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
-    apercu_garde, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur,
-    PageGardee, Tache, Zone, Zones,
+    apercu_garde, est_photo, fichiers_du_dossier, reunir, traiter_lot, Document, Erreur, Evenement,
+    Moteur, PageGardee, Reunion, Tache, Zone, Zones,
 };
 use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
@@ -14,6 +14,8 @@ use crate::{Message, Reglages, Usage};
 
 const FINESSE_APERCU: u16 = 100;
 const ZONES_PAR_PAGE: usize = 200;
+/// Même fin que les autres résultats : un dossier déposé de nouveau l'ignore.
+const NOM_REUNION: &str = "dossier_filigrane";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,6 +46,13 @@ pub enum Portee {
     Pages,
     /// La page de même numéro des autres fichiers.
     Fichiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sens {
+    Haut,
+    Bas,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -82,6 +91,8 @@ pub struct BilanVu {
     /// Photos laissées de côté en « Autre PDF ».
     pub ignores: usize,
     pub annule: bool,
+    /// Nom du PDF unique, si les fichiers ont été réunis.
+    pub reuni: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -190,11 +201,7 @@ impl Session {
     fn examiner(&self, source: PathBuf) -> Fichier {
         let vu = FichierVu {
             id: 0,
-            nom: source
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            nom: nom_de(&source),
             photo: est_photo(&source),
             pages: 0,
             etat: EtatFichier::Pret,
@@ -245,6 +252,22 @@ impl Session {
             donnees.page_gardee = None;
         }
         donnees.vues()
+    }
+
+    /// Échange un fichier avec son voisin ; sans effet au bout de la liste.
+    pub fn deplacer(&self, id: u32, sens: Sens) -> Result<Vec<FichierVu>, Message> {
+        let mut donnees = self.donnees();
+        donnees.trouver(id)?;
+        if let Some(position) = donnees.fichiers.iter().position(|f| f.vu.id == id) {
+            let voisin = match sens {
+                Sens::Haut => position.checked_sub(1),
+                Sens::Bas => Some(position + 1).filter(|v| *v < donnees.fichiers.len()),
+            };
+            if let Some(voisin) = voisin {
+                donnees.fichiers.swap(position, voisin);
+            }
+        }
+        Ok(donnees.vues())
     }
 
     pub fn vider(&self) -> Vec<FichierVu> {
@@ -410,9 +433,12 @@ impl Session {
         Ok(octets)
     }
 
+    /// `en_un_seul` : un PDF pour tous les fichiers, dans l'ordre de la liste. Sans effet
+    /// en « Autre PDF » ou avec un seul fichier.
     pub fn proteger(
         &self,
         reglages: &Reglages,
+        en_un_seul: bool,
         signaler: &mut dyn FnMut(Progression),
     ) -> Result<BilanVu, Message> {
         if self.occupe.swap(true, Ordering::AcqRel) {
@@ -466,11 +492,7 @@ impl Session {
                     page: page + 1,
                 },
                 Evenement::Fini { index, sortie } => {
-                    let nom = sortie
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
+                    let nom = nom_de(&sortie);
                     self.donnees().dernier_resultat = Some(sortie);
                     Progression::Fini {
                         id: ids[index],
@@ -483,6 +505,34 @@ impl Session {
                 },
             });
         };
+        if en_un_seul && reglages.apparence.usage == Usage::Identite && taches.len() > 1 {
+            let reunion = reunir(
+                self.moteur,
+                &taches,
+                &style,
+                sortie.as_deref(),
+                NOM_REUNION,
+                &self.annuler,
+                &mut suivre,
+            )?;
+            let mut bilan = BilanVu {
+                reussis: 0,
+                echecs: 0,
+                ignores: 0,
+                annule: false,
+                reuni: None,
+            };
+            match reunion {
+                Reunion::Finie(chemin) => {
+                    bilan.reussis = taches.len();
+                    bilan.reuni = Some(nom_de(&chemin));
+                    self.donnees().dernier_resultat = Some(chemin);
+                }
+                Reunion::Echouee => bilan.echecs = 1,
+                Reunion::Annulee => bilan.annule = true,
+            }
+            return Ok(bilan);
+        }
         let bilan = traiter_lot(
             self.moteur,
             &taches,
@@ -496,6 +546,7 @@ impl Session {
             echecs: bilan.echecs,
             ignores: total - taches.len(),
             annule: bilan.annule,
+            reuni: None,
         })
     }
 
@@ -506,6 +557,11 @@ impl Session {
     pub fn dernier_resultat(&self) -> Option<PathBuf> {
         self.donnees().dernier_resultat.clone()
     }
+}
+
+fn nom_de(chemin: &Path) -> String {
+    let nom = chemin.file_name().unwrap_or_default();
+    nom.to_string_lossy().into_owned()
 }
 
 fn verifier_nombre(zones: &[Zone]) -> Result<(), Message> {

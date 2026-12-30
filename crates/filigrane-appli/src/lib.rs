@@ -9,5 +9,5 @@ pub use messages::Message;
 pub use preferences::{enregistrer_preferences, lire_preferences};
 pub use reglages::{Apparence, Reglages, Saisie, Usage};
 pub use session::{
-    BilanVu, Choix, EtatFichier, FichierVu, Portee, Progression, Repetition, Session,
+    BilanVu, Choix, EtatFichier, FichierVu, Portee, Progression, Repetition, Sens, Session,
 };

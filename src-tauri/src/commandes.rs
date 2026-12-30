@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use filigrane_appli::{
     enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu, Message,
-    Portee, Progression, Reglages, Repetition, Session,
+    Portee, Progression, Reglages, Repetition, Sens, Session,
 };
 use filigrane_core::Zone;
 use tauri::ipc::{Channel, Response};
@@ -115,6 +115,11 @@ pub async fn definir_mot_de_passe(
 }
 
 #[tauri::command]
+pub fn deplacer(etat: State<Application>, id: u32, sens: Sens) -> Reponse<Vec<FichierVu>> {
+    etat.session()?.deplacer(id, sens)
+}
+
+#[tauri::command]
 pub fn definir_zones(
     etat: State<Application>,
     id: u32,
@@ -203,10 +208,11 @@ pub async fn apercu(
 pub async fn proteger(
     app: AppHandle,
     reglages: Reglages,
+    reunir: bool,
     canal: Channel<Progression>,
 ) -> Reponse<BilanVu> {
     en_fond(app, move |session| {
-        session.proteger(&reglages, &mut |p| {
+        session.proteger(&reglages, reunir, &mut |p| {
             // Sans fenêtre pour l'afficher, la progression est simplement perdue
             let _ = canal.send(p);
         })
