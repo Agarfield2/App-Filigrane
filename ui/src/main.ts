@@ -1,8 +1,8 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, reprendreZones,
-  resumer,
+  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, manquant, nombreZones,
+  reprendreZones, resumer, reunionActive,
 } from "./etat";
 import { creerVue } from "./vue";
 
@@ -189,7 +189,7 @@ function rafraichirApercu(delai = 0): void {
     const fichier = fichiers.find((f) => f.id === actif);
     const saisie = lireSaisie();
     const usage = lireUsage();
-    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo }) : null;
+    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo, reunir: false }) : null;
     if (!fichier || fichier.etat !== "pret" || raison) {
       apercus.oublier();
       vue.vider(fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
@@ -249,9 +249,42 @@ function ligneMotDePasse(f: Fichier): HTMLFormElement {
   return formulaire;
 }
 
-function ligne(f: Fichier): HTMLLIElement {
+const enReunion = () => reunionActive(champ("reunir").checked, lireUsage(), fichiers);
+
+/** Passe par les envois : « Protéger » attend ainsi le nouvel ordre. */
+function deplacer(id: number, sens: "haut" | "bas"): void {
+  resultats.clear();
+  envois.ajouter(async () => {
+    try {
+      recevoir(await api.deplacer(id, sens));
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    }
+    // Le bouton suit son fichier ; au bout de la liste, l'autre prend le relais
+    const boutons = [...document.querySelectorAll<HTMLButtonElement>(`[data-id="${id}"] .ordre button`)];
+    const suivi = boutons.find((b) => b.dataset.sens === sens && !b.disabled) ?? boutons.find((b) => !b.disabled);
+    suivi?.focus();
+  });
+}
+
+function boutonsOrdre(f: Fichier, position: number): HTMLElement {
+  const bouton = (sens: "haut" | "bas", signe: string, verbe: string, bout: boolean) => {
+    const b = creer("button", { type: "button", textContent: signe, disabled: occupe || bout });
+    b.setAttribute("aria-label", `${verbe} ${f.nom}`);
+    b.dataset.sens = sens;
+    b.addEventListener("click", () => deplacer(f.id, sens));
+    return b;
+  };
+  return creer("div", { className: "ordre" },
+    bouton("haut", "▲", "Monter", position === 0),
+    bouton("bas", "▼", "Descendre", position === fichiers.length - 1));
+}
+
+function ligne(f: Fichier, position: number): HTMLLIElement {
+  const reunir = enReunion();
   const choisir = creer("button", { type: "button", className: "choisir", title: f.nom },
-    creer("span", { className: "nom", textContent: f.nom }), detail(f));
+    creer("span", { className: "nom", textContent: reunir ? `${position + 1}. ${f.nom}` : f.nom }), detail(f));
   if (f.id === actif) choisir.setAttribute("aria-current", "true");
   choisir.addEventListener("click", () => selectionner(f.id));
   const retirer = creer("button", { type: "button", className: "retirer", textContent: "✕", disabled: occupe });
@@ -259,6 +292,10 @@ function ligne(f: Fichier): HTMLLIElement {
   retirer.addEventListener("click", () => tenter(async () => recevoir(await api.retirer(f.id))));
   const li = creer("li", { className: f.id === actif ? "actif" : "" }, choisir, retirer);
   li.dataset.id = String(f.id);
+  if (reunir) {
+    li.classList.add("range");
+    retirer.before(boutonsOrdre(f, position));
+  }
   if (f.etat === "mot_de_passe") li.append(ligneMotDePasse(f));
   return li;
 }
@@ -293,7 +330,11 @@ function afficherReglages(): void {
   $("bloc-couleur").hidden = champ("teinte").value !== "choix";
   $("nom-taille").textContent = logo && usage === "interne" ? "Largeur (points)" : "Taille (points)";
 
-  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo });
+  $("reunion").hidden = usage !== "identite" || fichiers.length < 2;
+  champ("reunir").disabled = occupe;
+  const reunir = enReunion();
+  $("reunion-manquant").textContent = (reunir && manquant(fichiers)) || "";
+  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo, reunir });
   champ("proteger").disabled = occupe || raison !== null;
   champ("proteger").title = raison ?? "";
   $<HTMLFieldSetElement>("reglages").disabled = occupe;
@@ -355,7 +396,8 @@ async function proteger(): Promise<void> {
   try {
     // Jamais de résultat auquel il manquerait une zone tracée
     await envois.attendre();
-    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, (p) => {
+    const reunir = enReunion();
+    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir, (p) => {
       switch (p.type) {
         case "debut":
           pages = p.pages;
@@ -376,7 +418,7 @@ async function proteger(): Promise<void> {
           break;
       }
     });
-    informer(resumer(bilan), bilan.echecs > 0);
+    informer(resumer(bilan, reunir), bilan.echecs > 0);
     $("ouvrir").hidden = bilan.reussis === 0;
   } catch (erreur) {
     informer(api.lireErreur(erreur), true);
@@ -427,6 +469,10 @@ $("depot").addEventListener("click", (e) => {
   if (occupe || boiteOuverte || (e.target as HTMLElement).closest("#a-propos")) return;
   boiteOuverte = true;
   void tenter(async () => recevoir(await api.parcourir())).finally(() => (boiteOuverte = false));
+});
+$("reunir").addEventListener("change", () => {
+  resultats.clear();
+  afficher();
 });
 $("vider").addEventListener("click", () => tenter(async () => recevoir(await api.vider())));
 $("annuler").addEventListener("click", () => tenter(async () => {

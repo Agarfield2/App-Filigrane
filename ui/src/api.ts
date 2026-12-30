@@ -21,6 +21,7 @@ export type Quoi = "sortie" | "logo" | "police";
 export const etatInitial = () => invoke<[Apparence, Fichier[]]>("etat_initial");
 export const parcourir = () => invoke<Fichier[]>("parcourir");
 export const retirer = (id: number) => invoke<Fichier[]>("retirer", { id });
+export const deplacer = (id: number, sens: "haut" | "bas") => invoke<Fichier[]>("deplacer", { id, sens });
 export const vider = () => invoke<Fichier[]>("vider");
 export const definirMotDePasse = (id: number, motDePasse: string) =>
   invoke<Fichier>("definir_mot_de_passe", { id, motDePasse });
@@ -41,10 +42,12 @@ export const voirLicences = () => invoke<void>("voir_licences");
 export const enregistrerApparence = (apparence: Apparence) =>
   invoke<void>("enregistrer_apparence", { apparence });
 
-export function proteger(reglages: Reglages, suivre: (p: Progression) => void): Promise<Bilan> {
+export function proteger(
+  reglages: Reglages, reunir: boolean, suivre: (p: Progression) => void,
+): Promise<Bilan> {
   const canal = new Channel<Progression>();
   canal.onmessage = suivre;
-  return invoke<Bilan>("proteger", { reglages, canal });
+  return invoke<Bilan>("proteger", { reglages, reunir, canal });
 }
 
 export const surFichiers = (action: (f: Fichier[]) => void) =>

@@ -28,9 +28,13 @@ signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
 3. Si une information ne regarde pas le destinataire (numéro de sécurité sociale, IBAN…), clique
    sur **Masquer une zone** et trace un rectangle dessus. Tu peux le répéter sur les autres pages
    ou les autres fichiers : vérifie alors chaque page.
-4. Contrôle l'aperçu, en zoomant si besoin (Ctrl + molette), puis clique sur **Protéger**.
+4. Pour envoyer un seul fichier (recto et verso d'une carte, dossier complet…), coche **Réunir en
+   un seul PDF** et range les fichiers avec ▲ et ▼.
+5. Contrôle l'aperçu, en zoomant si besoin (Ctrl + molette), puis clique sur **Protéger**.
 
 Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
+Des fichiers réunis donnent `dossier_filigrane.pdf`, à côté du premier. Si l'un d'eux échoue, aucun
+PDF n'est créé : un dossier incomplet pourrait passer pour complet.
 L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 
 | | Pièce d'identité, justificatif | Autre PDF (contrat, devis, cours…) |

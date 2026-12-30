@@ -74,6 +74,11 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 #fichiers small.erreur { color: var(--rouge); }
 #fichiers small.fini { color: var(--vert); }
 #fichiers .retirer { border: 0; background: none; padding: 4px 12px; color: var(--faible); }
+#fichiers li.range { grid-template-columns: 1fr auto auto; }
+.ordre { display: flex; align-items: center; }
+.ordre button { border: 0; background: none; min-height: 28px; padding: 2px 7px; color: var(--faible); }
+#reunion { flex: none; padding-top: 6px; }
+#reunion .case { line-height: 1.3; }
 .mot-de-passe { grid-column: 1 / -1; display: flex; gap: 6px; padding: 0 10px 10px; }
 
 #outils { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding-bottom: 6px; }

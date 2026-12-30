@@ -41,6 +41,8 @@ export interface Bilan {
   echecs: number;
   ignores: number;
   annule: boolean;
+  /** Nom du PDF unique, si les fichiers ont été réunis. */
+  reuni: string | null;
 }
 
 /** Ce qui empêche « Autre PDF » tant qu'il reste des zones. */
@@ -52,10 +54,25 @@ interface Situation {
   saisie: Saisie;
   usage: Usage;
   logo: boolean;
+  /** Voir `reunionActive`. */
+  reunir: boolean;
+}
+
+/** Vrai si le prochain traitement donnera un seul PDF. */
+export const reunionActive = (coche: boolean, usage: Usage, fichiers: Fichier[]) =>
+  coche && usage === "identite" && fichiers.length > 1;
+
+/** Fichier qui manquerait au PDF réuni, avec ce qu'il faut faire. */
+export function manquant(fichiers: Fichier[]): string | null {
+  const fichier = fichiers.find((f) => f.etat !== "pret");
+  if (!fichier) return null;
+  return fichier.etat === "mot_de_passe"
+    ? `Saisis le mot de passe de ${fichier.nom}, ou retire-le.`
+    : `Retire ${fichier.nom} : il est illisible.`;
 }
 
 /** Explique ce qui manque pour protéger, ou `null` si tout est prêt. */
-export function blocage({ fichiers, saisie, usage, logo }: Situation): string | null {
+export function blocage({ fichiers, saisie, usage, logo, reunir }: Situation): string | null {
   if (fichiers.length === 0) return "Ajoute un fichier pour commencer.";
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
   // Photos comprises : leurs zones ne doivent pas se perdre sans prévenir
@@ -63,6 +80,8 @@ export function blocage({ fichiers, saisie, usage, logo }: Situation): string | 
     return ZONES_BLOQUEES;
   }
   if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
+  const absent = reunir ? manquant(fichiers) : null;
+  if (absent) return absent;
   if (!compatibles.some((f) => f.etat === "pret")) {
     return compatibles.some((f) => f.etat === "mot_de_passe")
       ? "Saisis le mot de passe du PDF."
@@ -178,7 +197,9 @@ export class DernierSeulement<D, R> {
 
 const accorder = (n: number, mot: string) => `${n} ${mot}${n > 1 ? "s" : ""}`;
 
-export function resumer(b: Bilan): string {
+export function resumer(b: Bilan, reunir: boolean): string {
+  if (b.reuni !== null) return `${accorder(b.reussis, "fichier")} réunis dans ${b.reuni}.`;
+  if (reunir) return `${b.annule ? "Annulé. " : ""}Aucun PDF créé.`;
   const parties = [
     b.reussis === 0 ? "Aucun fichier protégé" : `${accorder(b.reussis, "fichier")} protégé${b.reussis > 1 ? "s" : ""}`,
   ];
