@@ -5,14 +5,15 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
     apercu_garde, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur,
-    PageGardee, Tache, Zones,
+    PageGardee, Tache, Zone, Zones,
 };
 use image::codecs::jpeg::JpegEncoder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Message, Reglages, Usage};
 
 const FINESSE_APERCU: u16 = 100;
+const ZONES_PAR_PAGE: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +32,25 @@ pub struct FichierVu {
     pub pages: u32,
     pub etat: EtatFichier,
     pub message: Option<String>,
+    /// Parties masquées. En mémoire seulement, jusqu'au retrait du fichier.
+    pub zones: Zones,
+}
+
+/// Où recopier les zones d'une page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Portee {
+    /// Les autres pages du même fichier.
+    Pages,
+    /// La page de même numéro des autres fichiers.
+    Fichiers,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Repetition {
+    pub fichiers: Vec<FichierVu>,
+    /// Fichiers sans cette page, ou qui ne sont pas ouverts.
+    pub ignores: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -84,8 +104,8 @@ impl Fichier {
             source: self.source.clone(),
             mot_de_passe: self.mot_de_passe.clone(),
             graine: self.graine,
-            zones: Zones::new(),
-            empreinte: None,
+            zones: self.vu.zones.clone(),
+            empreinte: Some(self.graine),
         }
     }
 }
@@ -179,6 +199,7 @@ impl Session {
             pages: 0,
             etat: EtatFichier::Pret,
             message: None,
+            zones: Zones::new(),
         };
         let graine = Tache::nouvelle(source.clone()).graine;
         let mut fichier = Fichier {
@@ -250,6 +271,84 @@ impl Session {
         Ok(vu)
     }
 
+    /// Remplace les zones d'une page. Une liste vide n'en laisse aucune.
+    pub fn definir_zones(&self, id: u32, page: u32, zones: &[Zone]) -> Result<FichierVu, Message> {
+        let zones = zones
+            .iter()
+            .map(|z| Zone::nouvelle(z.x0, z.y0, z.x1, z.y1))
+            .collect::<Result<Vec<_>, _>>()?;
+        verifier_nombre(&zones)?;
+        let mut donnees = self.donnees();
+        let vu = &mut donnees.trouver(id)?.vu;
+        if page >= vu.pages {
+            return Err(page_absente());
+        }
+        if zones.is_empty() {
+            vu.zones.remove(&page);
+        } else {
+            vu.zones.insert(page, zones);
+        }
+        Ok(vu.clone())
+    }
+
+    /// Recopie les zones d'une page ailleurs, en gardant celles qui s'y trouvent.
+    /// Tout ou rien : une erreur laisse chaque fichier comme il était.
+    pub fn repeter_zones(&self, id: u32, page: u32, portee: Portee) -> Result<Repetition, Message> {
+        let mut donnees = self.donnees();
+        let source = &donnees.trouver(id)?.vu;
+        if page >= source.pages {
+            return Err(page_absente());
+        }
+        let modele = source.zones.get(&page).cloned().unwrap_or_default();
+
+        let mut ignores = 0;
+        let mut cibles = Vec::new();
+        for (position, fichier) in donnees.fichiers.iter().enumerate() {
+            let vu = &fichier.vu;
+            match portee {
+                Portee::Pages if vu.id == id => {
+                    let autres = (0..vu.pages).filter(|p| *p != page);
+                    cibles.extend(autres.map(|p| (position, p)));
+                }
+                Portee::Fichiers if vu.id != id && page < vu.pages => cibles.push((position, page)),
+                Portee::Fichiers if vu.id != id => ignores += 1,
+                _ => {}
+            }
+        }
+        let mut nouvelles = Vec::with_capacity(cibles.len());
+        for (position, p) in cibles {
+            let presentes = donnees.fichiers[position].vu.zones.get(&p);
+            let mut zones = presentes.cloned().unwrap_or_default();
+            for zone in &modele {
+                if !zones.contains(zone) {
+                    zones.push(*zone);
+                }
+            }
+            verifier_nombre(&zones)?;
+            if !zones.is_empty() {
+                nouvelles.push((position, p, zones));
+            }
+        }
+        for (position, p, zones) in nouvelles {
+            donnees.fichiers[position].vu.zones.insert(p, zones);
+        }
+        Ok(Repetition {
+            fichiers: donnees.vues(),
+            ignores,
+        })
+    }
+
+    /// Retire les zones d'un fichier, ou de tous avec `None`.
+    pub fn effacer_zones(&self, id: Option<u32>) -> Vec<FichierVu> {
+        let mut donnees = self.donnees();
+        for fichier in &mut donnees.fichiers {
+            if id.is_none_or(|id| id == fichier.vu.id) {
+                fichier.vu.zones.clear();
+            }
+        }
+        donnees.vues()
+    }
+
     /// Retient un chemin choisi dans une boîte de dialogue et rend son nom.
     pub fn choisir(&self, choix: Choix, chemin: Option<PathBuf>) -> Option<String> {
         let nom = chemin.as_deref().map(|c| {
@@ -276,8 +375,19 @@ impl Session {
         (donnees.sortie, donnees.logo, donnees.police) = (None, None, None);
     }
 
-    /// Page filigranée, en JPEG.
-    pub fn apercu(&self, id: u32, page: u32, reglages: &Reglages) -> Result<Vec<u8>, Message> {
+    /// Page filigranée, en JPEG. `fin` : à la finesse du résultat, pour zoomer.
+    pub fn apercu(
+        &self,
+        id: u32,
+        page: u32,
+        reglages: &Reglages,
+        fin: bool,
+    ) -> Result<Vec<u8>, Message> {
+        let finesse = if fin {
+            reglages.apparence.finesse
+        } else {
+            FINESSE_APERCU
+        };
         let (tache, logo, police, mut gardee) = {
             let mut donnees = self.donnees();
             let tache = donnees.trouver(id)?.tache();
@@ -285,14 +395,7 @@ impl Session {
             (tache, donnees.logo.clone(), donnees.police.clone(), gardee)
         };
         let style = reglages.style(logo.as_deref(), police.as_deref())?;
-        let image = apercu_garde(
-            self.moteur,
-            &tache,
-            page,
-            &style,
-            FINESSE_APERCU,
-            &mut gardee,
-        )?;
+        let image = apercu_garde(self.moteur, &tache, page, &style, finesse, &mut gardee)?;
         {
             let mut donnees = self.donnees();
             // Le fichier a pu être retiré pendant le calcul
@@ -324,6 +427,10 @@ impl Session {
         let (ids, taches, total, sortie, logo, police) = {
             let d = self.donnees();
             let interne = reglages.apparence.usage == Usage::Interne;
+            // Avant d'écarter les photos : leurs zones non plus ne doivent pas se perdre
+            if interne && d.fichiers.iter().any(|f| !f.vu.zones.is_empty()) {
+                return Err(Erreur::MasquageImpossible.into());
+            }
             let (ids, taches): (Vec<_>, Vec<_>) = d
                 .fichiers
                 .iter()
@@ -399,6 +506,18 @@ impl Session {
     pub fn dernier_resultat(&self) -> Option<PathBuf> {
         self.donnees().dernier_resultat.clone()
     }
+}
+
+fn verifier_nombre(zones: &[Zone]) -> Result<(), Message> {
+    if zones.len() > ZONES_PAR_PAGE {
+        let texte = format!("{ZONES_PAR_PAGE} zones au maximum par page.");
+        return Err(Message::nouveau("masquage", texte));
+    }
+    Ok(())
+}
+
+fn page_absente() -> Message {
+    Message::nouveau("inconnu", "Cette page n'existe pas.")
 }
 
 /// Rend la session disponible, même si le traitement s'interrompt.

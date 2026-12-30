@@ -190,7 +190,10 @@ fn ajoute_fichiers_et_dossiers_sans_doublon() {
 #[test]
 fn un_identifiant_inconnu_est_refuse() {
     let s = Session::nouvelle(moteur());
-    assert_eq!(s.apercu(99, 0, &reglages()).unwrap_err().code, "inconnu");
+    assert_eq!(
+        s.apercu(99, 0, &reglages(), false).unwrap_err().code,
+        "inconnu"
+    );
     assert_eq!(s.definir_mot_de_passe(99, "x").unwrap_err().code, "inconnu");
 }
 
@@ -200,7 +203,7 @@ fn deverrouille_un_pdf() {
     let s = Session::nouvelle(moteur());
     let id = s.ajouter(&chemins)[0].id;
     assert_eq!(
-        s.apercu(id, 0, &reglages()).unwrap_err().code,
+        s.apercu(id, 0, &reglages(), false).unwrap_err().code,
         "mot_de_passe"
     );
     assert_eq!(
@@ -209,7 +212,7 @@ fn deverrouille_un_pdf() {
     );
     let f = s.definir_mot_de_passe(id, "secret").unwrap();
     assert_eq!((f.etat, f.pages), (EtatFichier::Pret, 1));
-    let jpeg = s.apercu(id, 0, &reglages()).unwrap();
+    let jpeg = s.apercu(id, 0, &reglages(), false).unwrap();
     assert!(image::load_from_memory(&jpeg).unwrap().width() > 500);
 }
 
@@ -348,7 +351,7 @@ fn le_dessin_ne_depend_que_du_document() {
     let voir = |chemin: &PathBuf| {
         let s = Session::nouvelle(moteur());
         let id = s.ajouter(std::slice::from_ref(chemin))[0].id;
-        s.apercu(id, 0, &reglages()).unwrap()
+        s.apercu(id, 0, &reglages(), false).unwrap()
     };
     assert!(voir(&chemins[0]) == voir(&chemins[0]));
     assert!(voir(&chemins[0]) != voir(&chemins[1]));
