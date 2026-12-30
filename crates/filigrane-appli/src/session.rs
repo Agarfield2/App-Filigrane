@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
     apercu_garde, est_photo, fichiers_du_dossier, reunir, traiter_lot, Document, Erreur, Evenement,
-    Moteur, PageGardee, Reunion, Tache, Zone, Zones,
+    Moteur, PageGardee, Pages, Reunion, Tache, Zone, Zones,
 };
 use image::codecs::jpeg::JpegEncoder;
 use serde::{Deserialize, Serialize};
@@ -36,6 +36,8 @@ pub struct FichierVu {
     pub message: Option<String>,
     /// Parties masquées. En mémoire seulement, jusqu'au retrait du fichier.
     pub zones: Zones,
+    /// Pages à garder, numérotées depuis 0 ; `None` : toutes. Comme les zones, en mémoire seulement.
+    pub gardees: Option<Pages>,
 }
 
 /// Où recopier les zones d'une page.
@@ -117,7 +119,7 @@ impl Fichier {
             graine: self.graine,
             zones: self.vu.zones.clone(),
             empreinte: Some(self.graine),
-            pages: None,
+            pages: self.vu.gardees.clone(),
         }
     }
 }
@@ -208,6 +210,7 @@ impl Session {
             etat: EtatFichier::Pret,
             message: None,
             zones: Zones::new(),
+            gardees: None,
         };
         let graine = Tache::nouvelle(source.clone()).graine;
         let mut fichier = Fichier {
@@ -312,6 +315,20 @@ impl Session {
         } else {
             vu.zones.insert(page, zones);
         }
+        Ok(vu.clone())
+    }
+
+    /// Choisit les pages à garder. Il en faut au moins une.
+    pub fn definir_pages(&self, id: u32, pages: &[u32]) -> Result<FichierVu, Message> {
+        let choix: Pages = pages.iter().copied().collect();
+        let mut donnees = self.donnees();
+        let vu = &mut donnees.trouver(id)?.vu;
+        // Un fichier qui n'est pas ouvert a zéro page : tout choix y est refusé
+        if choix.last().is_none_or(|derniere| *derniere >= vu.pages) {
+            return Err(Erreur::PagesInvalides.into());
+        }
+        // Tout garder, c'est ne rien choisir : une copie perdrait les signets
+        vu.gardees = Some(choix).filter(|c| c.len() < vu.pages as usize);
         Ok(vu.clone())
     }
 
