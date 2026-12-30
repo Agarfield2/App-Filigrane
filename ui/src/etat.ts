@@ -112,6 +112,14 @@ export function resumer(b: Bilan): string {
   return `${b.annule ? "Annulé. " : ""}${parties.join(", ")}.`;
 }
 
+/** Zooms proposés ; 1 montre la page entière. */
+export const PALIERS = [1, 1.25, 1.5, 2, 3, 4];
+
+export function prochainZoom(zoom: number, sens: 1 | -1): number {
+  const suivants = sens === 1 ? PALIERS.filter((p) => p > zoom) : PALIERS.filter((p) => p < zoom).reverse();
+  return suivants[0] ?? zoom;
+}
+
 export function nombreOuRien(texte: string): number | null {
   const propre = texte.trim().replace(",", ".");
   const nombre = Number(propre);

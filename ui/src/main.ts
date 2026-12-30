@@ -3,6 +3,7 @@ import {
   type Apparence, type Fichier, type Saisie, type Usage,
   DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer,
 } from "./etat";
+import { creerVue } from "./vue";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const champ = (id: string) => $<HTMLInputElement>(id);
@@ -70,22 +71,21 @@ const DEPART: Apparence = {
 
 // ---------- Aperçu ----------
 
-const image = $<HTMLImageElement>("page");
+const vue = creerVue({ surZoom: () => {
+  // Plus de détails seulement une fois la page agrandie
+  if (vue.zoom() > 1 !== fin) rafraichirApercu(300);
+} });
+/** Finesse du dernier aperçu demandé. */
+let fin = false;
+const cle = (id: number, numero: number) => `${id}:${numero}`;
 
-function montrerApercu(octets: ArrayBuffer | null, message = ""): void {
-  if (image.src) URL.revokeObjectURL(image.src);
-  if (octets) image.src = URL.createObjectURL(new Blob([octets], { type: "image/jpeg" }));
-  else image.removeAttribute("src");
-  image.hidden = !octets;
-  $("apercu-message").textContent = message;
-}
+interface DemandeApercu { id: number; page: number; reglages: api.Reglages; fin: boolean }
+interface ApercuRecu { octets: ArrayBuffer; cle: string }
 
-interface DemandeApercu { id: number; page: number; reglages: api.Reglages }
-
-const apercus = new DernierSeulement<DemandeApercu, ArrayBuffer>(
-  (d) => api.apercu(d.id, d.page, d.reglages),
-  (octets) => montrerApercu(octets),
-  (erreur) => montrerApercu(null, api.lireErreur(erreur)),
+const apercus = new DernierSeulement<DemandeApercu, ApercuRecu>(
+  async (d) => ({ octets: await api.apercu(d.id, d.page, d.reglages, d.fin), cle: cle(d.id, d.page) }),
+  (recu) => vue.montrer(recu.octets, recu.cle),
+  (erreur) => vue.vider(api.lireErreur(erreur)),
 );
 
 let minuterie: number | undefined;
@@ -99,12 +99,13 @@ function rafraichirApercu(delai = 0): void {
     const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo }) : null;
     if (!fichier || fichier.etat !== "pret" || raison) {
       apercus.oublier();
-      montrerApercu(null, fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
+      vue.vider(fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
       return;
     }
-    if (image.hidden) $("apercu-message").textContent = "Préparation de l'aperçu…";
-    image.alt = `Aperçu de ${fichier.nom}, page ${page + 1}`;
-    apercus.demander({ id: fichier.id, page, reglages: { saisie, apparence: lireApparence() } });
+    vue.attendre("Préparation de l'aperçu…", cle(fichier.id, page));
+    vue.decrire(`Aperçu de ${fichier.nom}, page ${page + 1}`);
+    fin = vue.zoom() > 1;
+    apercus.demander({ id: fichier.id, page, reglages: { saisie, apparence: lireApparence() }, fin });
   }, delai);
 }
 
@@ -216,6 +217,7 @@ async function tenter(action: () => Promise<void>): Promise<void> {
 }
 
 function selectionner(id: number | null, numero = 0): void {
+  if (id !== actif) vue.remettreZoom();
   actif = id;
   page = numero;
   afficher();

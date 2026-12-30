@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
-import { type Fichier, DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer } from "./etat";
+import { type Fichier, DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, prochainZoom, resumer } from "./etat";
 import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
@@ -94,4 +94,11 @@ test("lit les nombres à la française", () => {
 test("le navigateur ne bloque jamais « Protéger » en silence", () => {
   // Un champ refusé dans les options repliées rendait le bouton muet
   expect(page).toMatch(/<form id="formulaire"[^>]*\snovalidate/);
+});
+
+test("le zoom avance par paliers, sans dépasser", () => {
+  expect(prochainZoom(1, 1)).toBe(1.25);
+  expect(prochainZoom(4, 1)).toBe(4);
+  expect(prochainZoom(1, -1)).toBe(1);
+  expect(prochainZoom(1.5, -1)).toBe(1.25);
 });

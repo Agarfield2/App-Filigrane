@@ -160,11 +160,15 @@ pub fn oublier_chemin(etat: State<Application>, quoi: String) -> Reponse<()> {
 }
 
 #[tauri::command]
-pub async fn apercu(app: AppHandle, id: u32, page: u32, reglages: Reglages) -> Reponse<Response> {
+pub async fn apercu(
+    app: AppHandle,
+    id: u32,
+    page: u32,
+    reglages: Reglages,
+    fin: bool,
+) -> Reponse<Response> {
     en_fond(app, move |session| {
-        session
-            .apercu(id, page, &reglages, false)
-            .map(Response::new)
+        session.apercu(id, page, &reglages, fin).map(Response::new)
     })
     .await
 }

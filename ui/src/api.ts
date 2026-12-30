@@ -26,8 +26,9 @@ export const definirMotDePasse = (id: number, motDePasse: string) =>
   invoke<Fichier>("definir_mot_de_passe", { id, motDePasse });
 export const choisirChemin = (quoi: Quoi) => invoke<string | null>("choisir_chemin", { quoi });
 export const oublierChemin = (quoi: Quoi) => invoke<void>("oublier_chemin", { quoi });
-export const apercu = (id: number, page: number, reglages: Reglages) =>
-  invoke<ArrayBuffer>("apercu", { id, page, reglages });
+/** `fin` : à la finesse du résultat, pour zoomer. */
+export const apercu = (id: number, page: number, reglages: Reglages, fin: boolean) =>
+  invoke<ArrayBuffer>("apercu", { id, page, reglages, fin });
 export const annuler = () => invoke<void>("annuler");
 export const ouvrirDossier = () => invoke<void>("ouvrir_dossier");
 export const voirLicences = () => invoke<void>("voir_licences");

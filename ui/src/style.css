@@ -74,13 +74,29 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 #fichiers .retirer { border: 0; background: none; padding: 4px 12px; color: var(--faible); }
 .mot-de-passe { grid-column: 1 / -1; display: flex; gap: 6px; padding: 0 10px 10px; }
 
+#outils { display: flex; justify-content: flex-end; align-items: center; gap: 4px; padding-bottom: 6px; }
+#outils button { min-height: 28px; padding: 2px 10px; }
+#zoom-valeur { min-width: 68px; font-variant-numeric: tabular-nums; }
+#scene { flex: 1; min-height: 0; position: relative; }
+/* La marge intérieure est reprise dans vue.ts */
 #cadre {
-  flex: 1; min-height: 0; display: grid; place-items: center; padding: 14px;
-  background: var(--creux); border-radius: 10px; position: relative;
+  position: absolute; inset: 0; display: flex; padding: 14px; overflow: auto;
+  background: var(--creux); border-radius: 10px;
 }
-#page { max-width: 100%; max-height: 100%; min-height: 0; box-shadow: 0 1px 6px #0005; background: #fff; }
-#cadre:has(#page:not([hidden])) #apercu-message:not(:empty) {
-  position: absolute; bottom: 12px; padding: 6px 12px; border-radius: 6px;
+/* « margin: auto » centre sans rendre les bords inaccessibles une fois agrandi */
+#feuille {
+  position: relative; flex: none; margin: auto; cursor: grab; touch-action: none;
+  box-shadow: 0 1px 6px #0005; background: #fff;
+}
+#feuille:active { cursor: grabbing; }
+#page { display: block; width: 100%; height: 100%; }
+#apercu-message {
+  position: absolute; inset: 0; display: grid; place-items: center; padding: 14px;
+  text-align: center; pointer-events: none;
+}
+#apercu-message:empty { display: none; }
+#scene:has(#feuille:not([hidden])) #apercu-message {
+  inset: auto auto 12px 50%; transform: translateX(-50%); padding: 6px 12px; border-radius: 6px;
   background: var(--carte); color: var(--texte);
 }
 #pages { display: flex; justify-content: center; align-items: center; gap: 12px; padding-top: 8px; }

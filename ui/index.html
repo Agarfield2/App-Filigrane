@@ -27,8 +27,15 @@
       </section>
 
       <section class="apercu" aria-label="Aperçu">
-        <div id="cadre">
-          <img id="page" alt="" hidden />
+        <div id="outils" role="group" aria-label="Zoom">
+          <button type="button" id="zoom-moins" aria-label="Réduire">−</button>
+          <button type="button" id="zoom-valeur" aria-label="Revenir à 100 %" title="Revenir à 100 %">100 %</button>
+          <button type="button" id="zoom-plus" aria-label="Agrandir" title="Agrandir (Ctrl + molette)">+</button>
+        </div>
+        <div id="scene">
+          <div id="cadre" tabindex="0" role="group" aria-label="Page">
+            <div id="feuille" hidden><img id="page" alt="" draggable="false" /></div>
+          </div>
           <p id="apercu-message" class="aide" role="status">L'aperçu apparaîtra ici.</p>
         </div>
         <nav id="pages" aria-label="Pages" hidden>
