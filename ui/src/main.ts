@@ -513,11 +513,14 @@ document.querySelectorAll<HTMLElement>("[data-oublier]").forEach((bouton) => {
 });
 
 champ("date").value = dateDuJour();
-void api.surFichiers(recevoir);
+const annonces = new DernierSeulement<null, Fichier[]>(
+  api.lister, recevoir, (erreur) => informer(api.lireErreur(erreur), true),
+);
+void api.surFichiers(() => annonces.demander(null));
 void api.surSurvol((survol) => document.body.classList.toggle("survol", survol));
 void tenter(async () => {
-  const [apparence, presents] = await api.etatInitial();
-  afficherApparence(apparence);
-  recevoir(presents);
+  afficherApparence(await api.etatInitial());
+  // Un autre lancement a pu ajouter des fichiers entre-temps
+  annonces.demander(null);
 });
 afficher();

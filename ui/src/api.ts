@@ -18,7 +18,7 @@ export type Progression =
   | { type: "echec"; id: number; message: Message };
 export type Quoi = "sortie" | "logo" | "police";
 
-export const etatInitial = () => invoke<[Apparence, Fichier[]]>("etat_initial");
+export const etatInitial = () => invoke<Apparence>("etat_initial");
 export const parcourir = () => invoke<Fichier[]>("parcourir");
 export const retirer = (id: number) => invoke<Fichier[]>("retirer", { id });
 export const lister = () => invoke<Fichier[]>("lister");
@@ -52,8 +52,8 @@ export function proteger(
   return invoke<Bilan>("proteger", { reglages, reunis, canal });
 }
 
-export const surFichiers = (action: (f: Fichier[]) => void) =>
-  listen<Fichier[]>("fichiers", (e) => action(e.payload));
+/** Des fichiers sont arrivés par glisser-déposer ou depuis l'Explorateur : relire la liste. */
+export const surFichiers = (action: () => void) => listen("fichiers", action);
 export const surSurvol = (action: (survol: boolean) => void) =>
   listen<boolean>("survol", (e) => action(e.payload));
 

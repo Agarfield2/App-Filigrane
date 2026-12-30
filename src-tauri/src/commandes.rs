@@ -4,12 +4,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use filigrane_appli::{
-    enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu, Message,
-    Portee, Progression, Reglages, Repetition, Sens, Session,
+    chemins_recus, enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu,
+    Message, Portee, Progression, Reglages, Repetition, Sens, Session,
 };
 use filigrane_core::Zone;
 use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
@@ -45,13 +45,31 @@ async fn en_fond<T: Send + 'static>(
         })
 }
 
+/// Ajoute des fichiers venus de l'extérieur de la fenêtre, puis lui dit de relire la liste.
+///
+/// L'annonce ne porte pas la liste : des ajouts simultanés peuvent finir dans le désordre,
+/// et la dernière annonce reçue n'aurait pas forcément la plus complète.
+pub fn ajouter_en_fond(app: &AppHandle, chemins: Vec<PathBuf>) {
+    if chemins.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(session) = app.state::<Application>().session() {
+            session.ajouter(&chemins);
+            // Un échec d'émission n'arrive qu'à la fermeture de la fenêtre
+            let _ = app.emit("fichiers", ());
+        }
+    });
+}
+
 fn fichier_preferences(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("preferences.json"))
 }
 
-/// Réglages de la dernière fois, et fichiers passés au lancement (« Ouvrir avec »).
+/// Rend les réglages de la dernière fois, et ajoute les fichiers passés au lancement.
 #[tauri::command]
-pub async fn etat_initial(app: AppHandle) -> Reponse<(Apparence, Vec<FichierVu>)> {
+pub async fn etat_initial(app: AppHandle) -> Reponse<Apparence> {
     let apparence = fichier_preferences(&app)
         .map(|f| lire_preferences(&f))
         .unwrap_or_default();
@@ -59,15 +77,11 @@ pub async fn etat_initial(app: AppHandle) -> Reponse<(Apparence, Vec<FichierVu>)
         session.recommencer();
         // Une seule fois : recharger la fenêtre ne doit pas ramener un fichier retiré
         static LUS: AtomicBool = AtomicBool::new(false);
-        if LUS.swap(true, Ordering::Relaxed) {
-            return Ok((apparence, session.lister()));
+        if !LUS.swap(true, Ordering::Relaxed) {
+            let dossier = std::env::current_dir().unwrap_or_default();
+            session.ajouter(&chemins_recus(std::env::args_os(), &dossier));
         }
-        let chemins: Vec<_> = std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .filter(|c| c.exists())
-            .collect();
-        Ok((apparence, session.ajouter(&chemins)))
+        Ok(apparence)
     })
     .await
 }
