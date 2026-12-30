@@ -33,6 +33,12 @@
       "../vendor/pdfium/pdfium.dll": "pdfium.dll",
       "../LICENCES-TIERCES.txt": "LICENCES-TIERCES.txt"
     },
-    "windows": { "nsis": { "installMode": "currentUser", "languages": ["French"] } }
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["French"],
+        "installerHooks": "windows/raccourcis.nsh"
+      }
+    }
   }
 }

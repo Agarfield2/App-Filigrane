@@ -32,6 +32,16 @@ signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
    un seul PDF** et range les fichiers avec ▲ et ▼.
 5. Contrôle l'aperçu, en zoomant si besoin (Ctrl + molette), puis clique sur **Protéger**.
 
+Depuis l'Explorateur, sur un PDF, un JPG ou un PNG :
+
+- **Maj + clic droit**, puis **Protéger avec Filigrane** (sous Windows 10, un clic droit suffit) ;
+- ou clic droit, **Ouvrir avec**, puis **Filigrane**.
+
+Les fichiers rejoignent la fenêtre déjà ouverte. Au-delà de 15 fichiers, Windows peut masquer le
+raccourci : dépose plutôt le dossier dans la fenêtre. Avant de réunir des fichiers ouverts ainsi,
+vérifie leur ordre. Si Windows demande quelle application utiliser, ne choisis pas *Toujours* :
+Filigrane deviendrait l'application par défaut.
+
 Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
 Des fichiers réunis donnent `dossier_filigrane.pdf`, à côté du premier. Si l'un d'eux échoue, aucun
 PDF n'est créé : un dossier incomplet pourrait passer pour complet.

@@ -8,6 +8,8 @@
    `installateur-windows`.
 3. L'essayer sur un Windows **sans outils de développement** : installation sans droits
    administrateur, un PDF, une photo, un PDF avec mot de passe, puis désinstallation.
+   Essayer aussi « Protéger avec Filigrane » (Maj + clic droit) sur deux fichiers, et
+   « Ouvrir avec ». La CI contrôle les clés du registre, pas ce que l'Explorateur affiche.
 4. Créer la Release avec l'installateur et `SHA256SUMS.txt`.
 
 ## Signature
