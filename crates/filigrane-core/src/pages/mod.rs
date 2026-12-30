@@ -5,19 +5,31 @@
 //! chaque page à partir de ce que son contenu cite vraiment. Dans le doute, le
 //! PDF est refusé.
 
+mod annotations;
+mod original;
+
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use lopdf::content::Content;
-use lopdf::{Dictionary, Document, Object, ObjectId, Stream, DEFAULT_MAX_DECOMPRESSED_SIZE};
+use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use self::original::{examiner, Original};
 use crate::document::ouvrir_octets;
 use crate::rendu_simple::sans_protection;
 use crate::{Erreur, Moteur};
 
 /// Pages à garder, numérotées à partir de zéro.
 pub type Pages = BTreeSet<u32>;
+
+/// Contenu décodé d'une page, ou d'un seul formulaire. `lopdf` peut occuper plus de
+/// cent fois cette taille en le lisant.
+const CONTENU_MAX: usize = 16 * 1024 * 1024;
+/// Un tableau imbriqué coûte le plus cher : plusieurs centaines d'octets pour `[]`.
+const TABLEAUX_MAX: usize = 500_000;
+/// Place des noms retenus pour tout le document, en octets.
+const NOMS_MAX: usize = 64 * 1024 * 1024;
 
 /// Ressource citée par un contenu : sa catégorie, puis son nom.
 type Nom = (&'static str, Vec<u8>);
@@ -49,46 +61,6 @@ const CLES_PAGE: [&str; 13] = [
     "Annots",
     "Group",
 ];
-/// Aspect et texte propres à une annotation : aucune ne mène à une autre page.
-const CLES_ANNOTATION: [&str; 35] = [
-    "Type",
-    "Subtype",
-    "Rect",
-    "F",
-    "AS",
-    "C",
-    "CA",
-    "ca",
-    "BM",
-    "IC",
-    "BS",
-    "BE",
-    "Border",
-    "QuadPoints",
-    "InkList",
-    "Vertices",
-    "L",
-    "LE",
-    "LL",
-    "LLE",
-    "LLO",
-    "CL",
-    "RD",
-    "DA",
-    "DS",
-    "Q",
-    "H",
-    "Contents",
-    "RC",
-    "T",
-    "Subj",
-    "IT",
-    "Name",
-    "Open",
-    "Sy",
-];
-/// Un champ ne garde que son apparence : ni nom, ni valeur.
-const CLES_CHAMP: [&str; 4] = ["Type", "Rect", "F", "AS"];
 /// Informations annexes d'un flux, sans effet sur le rendu.
 const CLES_ANNEXES: [&str; 9] = [
     "Metadata",
@@ -126,7 +98,8 @@ pub fn extraire_pages(
     if garder.last().is_none_or(|derniere| *derniere >= total) {
         return Err(Erreur::PagesInvalides);
     }
-    let perimees = examiner(&sans_protection(moteur, &octets, mot_de_passe)?)?;
+    let libre = sans_protection(moteur, &octets, mot_de_passe)?;
+    let original = examiner(&libre, garder, total)?;
 
     let numeros: Vec<_> = garder.iter().map(|page| (page + 1).to_string()).collect();
     let mut copie = moteur.pdfium.create_new_pdf()?;
@@ -137,43 +110,27 @@ pub fn extraire_pages(
     if copie.pages().len() as usize != garder.len() {
         return Err(Erreur::PagesImpossibles);
     }
-    nettoyer(&copie.save_to_bytes()?, perimees)
+    nettoyer(&copie.save_to_bytes()?, original)
 }
 
 fn refus<E>(_: E) -> Erreur {
     Erreur::PagesImpossibles
 }
 
-/// Contrôle ce que la copie perd avec le catalogue. Indique si les apparences des
-/// champs sont périmées, donc à recalculer par le lecteur.
-fn examiner(original: &[u8]) -> Result<bool, Erreur> {
-    let doc = Document::load_mem(original).map_err(refus)?;
-    let catalogue = doc.catalog().map_err(refus)?;
-    // Sans l'état des calques, un contenu masqué deviendrait visible
-    if catalogue.has(b"OCProperties") {
-        return Err(Erreur::PagesImpossibles);
-    }
-    let Ok(formulaire) = catalogue.get_deref(b"AcroForm", &doc) else {
-        return Ok(false);
-    };
-    let perimees = formulaire
-        .as_dict()
-        .and_then(|f| f.get_deref(b"NeedAppearances", &doc))
-        .and_then(Object::as_bool);
-    Ok(perimees.unwrap_or(false))
-}
-
-fn nettoyer(octets: &[u8], perimees: bool) -> Result<Vec<u8>, Erreur> {
+fn nettoyer(octets: &[u8], original: Original) -> Result<Vec<u8>, Erreur> {
     let mut nettoyage = Nettoyage {
         doc: Document::load_mem(octets).map_err(refus)?,
         cites: HashMap::new(),
-        perimees,
+        poids: 0,
+        original,
     };
     let pages: Vec<_> = nettoyage.doc.page_iter().collect();
     for page in &pages {
         nettoyage.page(*page)?;
     }
-    let mut doc = nettoyage.doc;
+    let Nettoyage {
+        mut doc, original, ..
+    } = nettoyage;
 
     let catalogue = doc.catalog_mut().map_err(refus)?;
     garder_cles(catalogue, &["Type", "Pages"]);
@@ -188,6 +145,7 @@ fn nettoyer(octets: &[u8], perimees: bool) -> Result<Vec<u8>, Erreur> {
     }
     doc.prune_objects();
     controler(&doc, pages.len())?;
+    original.refuser_symboles_partages(&doc)?;
 
     let mut resultat = Vec::new();
     doc.save_to(&mut resultat)?;
@@ -253,15 +211,16 @@ struct Parcours {
 struct Nettoyage {
     doc: Document,
     /// Noms cités par chaque flux déjà décodé.
-    cites: HashMap<ObjectId, Rc<Vec<Nom>>>,
-    /// Les apparences des champs ne sont pas à jour.
-    perimees: bool,
+    cites: HashMap<ObjectId, Rc<Cites>>,
+    /// Place occupée par `cites`.
+    poids: usize,
+    original: Original,
 }
 
 impl Nettoyage {
     fn page(&mut self, id: ObjectId) -> Result<(), Erreur> {
         let mut page = self.doc.get_dictionary(id).map_err(refus)?.clone();
-        self.heriter(&mut page)?;
+        heriter(&self.doc, &mut page)?;
         garder_cles(&mut page, &CLES_PAGE);
 
         let mut parcours = Parcours {
@@ -284,8 +243,8 @@ impl Nettoyage {
             page.set("Annots", gardees);
         }
 
-        let noms = noms_cites(&self.contenu(&page)?)?;
-        self.citer(&mut parcours, id, &noms)?;
+        let cites = noms_cites(self.contenu(&page)?)?;
+        self.citer(&mut parcours, id, &cites.noms)?;
         while let Some((flux, appelant)) = parcours.a_lire.pop() {
             if !parcours.lus.insert((flux, appelant)) {
                 continue;
@@ -293,8 +252,8 @@ impl Nettoyage {
             let dict = &self.flux(flux)?.dict;
             let propres = self.lire(dict.get(b"Resources").ok())?;
             let portee = self.ouvrir_portee(&mut parcours, flux, propres, appelant)?;
-            let noms = self.noms_du_flux(flux)?;
-            self.citer(&mut parcours, portee, &noms)?;
+            let cites = self.noms_du_flux(flux)?;
+            self.citer(&mut parcours, portee, &cites.noms)?;
         }
 
         self.doc.objects.insert(id, Object::Dictionary(page));
@@ -304,25 +263,6 @@ impl Nettoyage {
                 autre => autre.as_dict_mut().map_err(refus)?,
             };
             dict.set("Resources", portee.filtrer());
-        }
-        Ok(())
-    }
-
-    /// Recopie dans la page ce qu'elle hérite de l'arbre des pages.
-    fn heriter(&self, page: &mut Dictionary) -> Result<(), Erreur> {
-        let mut parent = page.get(b"Parent").ok().cloned();
-        let mut vus = HashSet::new();
-        while let Some(Object::Reference(id)) = parent {
-            if !vus.insert(id) {
-                return Err(Erreur::PagesImpossibles);
-            }
-            let noeud = self.doc.get_dictionary(id).map_err(refus)?;
-            for cle in HERITABLES {
-                if let (false, Ok(valeur)) = (page.has(cle.as_bytes()), noeud.get(cle.as_bytes())) {
-                    page.set(cle, valeur.clone());
-                }
-            }
-            parent = noeud.get(b"Parent").ok().cloned();
         }
         Ok(())
     }
@@ -343,29 +283,25 @@ impl Nettoyage {
 
     /// Contenu complet de la page, qui peut être réparti en plusieurs flux.
     fn contenu(&self, page: &Dictionary) -> Result<Vec<u8>, Erreur> {
-        let contents = page.get(b"Contents").ok();
-        let morceaux = match self.lire(contents)? {
-            None => Vec::new(),
-            Some(Object::Array(liste)) => liste,
-            Some(seul) => vec![seul],
-        };
         let mut contenu = Vec::new();
-        for morceau in &morceaux {
-            if let Some(flux) = self.lire(Some(morceau))? {
-                contenu.extend(decoder(flux.as_stream().map_err(refus)?)?);
-                contenu.push(b'\n');
-            }
+        for (_, flux) in morceaux(&self.doc, page)? {
+            contenu.extend(decoder(flux, CONTENU_MAX.saturating_sub(contenu.len()))?);
+            contenu.push(b'\n');
         }
         Ok(contenu)
     }
 
-    fn noms_du_flux(&mut self, id: ObjectId) -> Result<Rc<Vec<Nom>>, Erreur> {
-        if let Some(noms) = self.cites.get(&id) {
-            return Ok(noms.clone());
+    fn noms_du_flux(&mut self, id: ObjectId) -> Result<Rc<Cites>, Erreur> {
+        if let Some(cites) = self.cites.get(&id) {
+            return Ok(cites.clone());
         }
-        let noms = Rc::new(noms_cites(&decoder(self.flux(id)?)?)?);
-        self.cites.insert(id, noms.clone());
-        Ok(noms)
+        let cites = Rc::new(noms_cites(decoder(self.flux(id)?, CONTENU_MAX)?)?);
+        self.poids += cites.poids;
+        if self.poids > NOMS_MAX {
+            return Err(Erreur::PagesImpossibles);
+        }
+        self.cites.insert(id, cites.clone());
+        Ok(cites)
     }
 
     fn portee(&self, ressources: Option<&Object>) -> Result<Portee, Erreur> {
@@ -407,7 +343,7 @@ impl Nettoyage {
         &mut self,
         parcours: &mut Parcours,
         portee: ObjectId,
-        noms: &[Nom],
+        noms: &HashSet<Nom>,
     ) -> Result<(), Erreur> {
         for (categorie, nom) in noms {
             // Comme PDFium : une catégorie absente se cherche dans la page
@@ -495,7 +431,8 @@ impl Nettoyage {
     }
 
     /// Les glyphes d'une police Type 3 sont de petits contenus, partagés entre
-    /// toutes les pages : ils ne doivent rien afficher d'autre que des tracés.
+    /// toutes les pages. Seuls les tracés et les masques d'un bit, ordinaires dans
+    /// une police, sont acceptés : le reste peut être l'image d'une page retirée.
     fn police(
         &mut self,
         valeur: &Object,
@@ -516,11 +453,9 @@ impl Nettoyage {
         let glyphes = glyphes.ok_or(Erreur::PagesImpossibles)?;
         for (_, glyphe) in glyphes.as_dict().map_err(refus)? {
             let glyphe = self.identifiant(glyphe)?;
-            let noms = self.noms_du_flux(glyphe)?;
-            if noms
-                .iter()
-                .any(|(c, _)| ["XObject", "Font", "Pattern"].contains(c))
-            {
+            let cites = self.noms_du_flux(glyphe)?;
+            let traces = |(categorie, _): &Nom| ["ColorSpace", "Properties"].contains(categorie);
+            if cites.image || !cites.noms.iter().all(traces) {
                 return Err(Erreur::PagesImpossibles);
             }
             parcours.a_lire.push((glyphe, portee));
@@ -531,115 +466,6 @@ impl Nettoyage {
     fn identifiant(&self, valeur: &Object) -> Result<ObjectId, Erreur> {
         let (id, _) = self.doc.dereference(valeur).map_err(refus)?;
         id.ok_or(Erreur::PagesImpossibles)
-    }
-
-    /// Annotation réduite à son aspect. `None` si elle disparaît.
-    fn annotation(
-        &self,
-        annotation: &Object,
-        parcours: &mut Parcours,
-    ) -> Result<Option<Dictionary>, Erreur> {
-        let Some(annotation) = self.lire(Some(annotation))? else {
-            return Ok(None);
-        };
-        let annotation = annotation.as_dict().map_err(refus)?;
-        let genre = annotation
-            .get(b"Subtype")
-            .and_then(Object::as_name)
-            .map_err(refus)?;
-        let action = self.lien_web(annotation)?;
-        if genre == b"Link" && action.is_none() {
-            return Ok(None);
-        }
-
-        let mut propre = annotation.clone();
-        let apparence = self.apparence(annotation, parcours)?;
-        if genre == b"Widget" {
-            if apparence.is_none() || self.perimees {
-                return self.champ_sans_apparence(annotation);
-            }
-            // PDFium n'affiche pas un champ hors d'un formulaire, que la copie n'a
-            // plus : son apparence devient un simple tampon
-            garder_cles(&mut propre, &CLES_CHAMP);
-            propre.set("Subtype", "Stamp");
-        } else {
-            garder_cles(&mut propre, &CLES_ANNOTATION);
-            if let Some(action) = action {
-                propre.set("A", action);
-            }
-        }
-        if let Some(apparence) = apparence {
-            propre.set("AP", apparence);
-        }
-        Ok(Some(propre))
-    }
-
-    /// Un champ visible sans apparence à jour disparaîtrait du résultat : c'est refusé.
-    fn champ_sans_apparence(&self, champ: &Dictionary) -> Result<Option<Dictionary>, Erreur> {
-        const MASQUE: i64 = 2 | 32;
-        let drapeaux = self.lire(champ.get(b"F").ok())?;
-        let drapeaux = drapeaux.and_then(|f| f.as_i64().ok()).unwrap_or(0);
-        let cadre = self.lire(champ.get(b"Rect").ok())?;
-        let vide = cadre.is_some_and(|c| {
-            let cotes = c.as_array().map(Vec::as_slice).unwrap_or_default();
-            let cotes: Vec<_> = cotes.iter().filter_map(|c| c.as_float().ok()).collect();
-            matches!(cotes[..], [x0, y0, x1, y1] if x0 == x1 || y0 == y1)
-        });
-        // La valeur ou le décor peuvent venir du parent, perdu par la copie
-        let decor = self.lire(champ.get(b"MK").ok())?;
-        let decore = decor.is_some_and(|d| {
-            let visibles = ["BC", "BG", "CA", "I"];
-            d.as_dict()
-                .is_ok_and(|d| visibles.iter().any(|c| d.has(c.as_bytes())))
-        });
-        let rempli = decore || champ.has(b"V") || champ.has(b"Parent");
-        if rempli && !vide && drapeaux & MASQUE == 0 {
-            return Err(Erreur::PagesImpossibles);
-        }
-        Ok(None)
-    }
-
-    /// Action `URI`, sans les actions qui la suivent.
-    fn lien_web(&self, annotation: &Dictionary) -> Result<Option<Dictionary>, Erreur> {
-        let Some(Object::Dictionary(mut action)) = self.lire(annotation.get(b"A").ok())? else {
-            return Ok(None);
-        };
-        if action.get(b"S").and_then(Object::as_name).ok() != Some(b"URI") {
-            return Ok(None);
-        }
-        garder_cles(&mut action, &["S", "URI", "IsMap"]);
-        Ok(Some(action))
-    }
-
-    /// Apparences de l'annotation, dont les flux restent à lire.
-    fn apparence(
-        &self,
-        annotation: &Dictionary,
-        parcours: &mut Parcours,
-    ) -> Result<Option<Dictionary>, Erreur> {
-        let Some(Object::Dictionary(mut apparence)) = self.lire(annotation.get(b"AP").ok())? else {
-            return Ok(None);
-        };
-        garder_cles(&mut apparence, &["N", "R", "D"]);
-        for (_, etats) in &apparence {
-            match self.lire(Some(etats))? {
-                Some(Object::Stream(_)) => {
-                    let flux = self.identifiant(etats)?;
-                    parcours.a_lire.push((flux, parcours.page));
-                }
-                // Une case à cocher a un flux par état
-                Some(Object::Dictionary(etats)) => {
-                    for (_, etat) in &etats {
-                        if self.lire(Some(etat))?.is_some() {
-                            let flux = self.identifiant(etat)?;
-                            parcours.a_lire.push((flux, parcours.page));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        Ok(apparence.has(b"N").then_some(apparence))
     }
 }
 
@@ -661,29 +487,94 @@ impl Portee {
     }
 }
 
-fn decoder(flux: &Stream) -> Result<Vec<u8>, Erreur> {
+/// Recopie dans la page ce qu'elle hérite de l'arbre des pages.
+fn heriter(doc: &Document, page: &mut Dictionary) -> Result<(), Erreur> {
+    let mut parent = page.get(b"Parent").ok().cloned();
+    let mut vus = HashSet::new();
+    while let Some(Object::Reference(id)) = parent {
+        if !vus.insert(id) {
+            return Err(Erreur::PagesImpossibles);
+        }
+        let noeud = doc.get_dictionary(id).map_err(refus)?;
+        for cle in HERITABLES {
+            if let (false, Ok(valeur)) = (page.has(cle.as_bytes()), noeud.get(cle.as_bytes())) {
+                page.set(cle, valeur.clone());
+            }
+        }
+        parent = noeud.get(b"Parent").ok().cloned();
+    }
+    Ok(())
+}
+
+/// Flux qui forment le contenu de la page, dans l'ordre.
+fn morceaux<'d>(
+    doc: &'d Document,
+    page: &'d Dictionary,
+) -> Result<Vec<(ObjectId, &'d Stream)>, Erreur> {
+    let Ok(contents) = page.get(b"Contents") else {
+        return Ok(Vec::new());
+    };
+    let liste = match doc.dereference(contents).map_err(refus)?.1 {
+        Object::Array(liste) => liste.as_slice(),
+        _ => std::slice::from_ref(contents),
+    };
+    let mut flux = Vec::new();
+    for morceau in liste {
+        match doc.dereference(morceau).map_err(refus)? {
+            (_, Object::Null) => {}
+            (Some(id), Object::Stream(f)) => flux.push((id, f)),
+            _ => return Err(Erreur::PagesImpossibles),
+        }
+    }
+    Ok(flux)
+}
+
+fn decoder(flux: &Stream, limite: usize) -> Result<Vec<u8>, Erreur> {
     // `lopdf` ne suit pas une référence ici, et rendrait un contenu faux
     for cle in [b"Filter".as_slice(), b"DecodeParms"] {
         if flux.dict.get(cle).is_ok_and(|v| v.as_reference().is_ok()) {
             return Err(Erreur::PagesImpossibles);
         }
     }
-    flux.get_plain_content_with_limit(DEFAULT_MAX_DECOMPRESSED_SIZE)
-        .map_err(refus)
+    flux.get_plain_content_with_limit(limite).map_err(refus)
+}
+
+/// Ce qu'un contenu utilise.
+struct Cites {
+    noms: HashSet<Nom>,
+    /// Il contient une image en ligne autre qu'un masque d'un bit.
+    image: bool,
+    /// Place approximative des noms, en octets.
+    poids: usize,
 }
 
 /// Ressources citées par un contenu.
 ///
 /// Chaque opérateur ne cherche que dans sa catégorie : une police et l'image
 /// d'une autre page peuvent porter le même nom.
-fn noms_cites(contenu: &[u8]) -> Result<Vec<Nom>, Erreur> {
-    let mut noms: HashSet<Nom> = COULEURS_PAR_DEFAUT
-        .iter()
-        .map(|c| ("ColorSpace", c.as_bytes().to_vec()))
-        .collect();
-    let contenu = Content::decode_strict(contenu).map_err(refus)?;
-    for operation in &contenu.operations {
+fn noms_cites(mut contenu: Vec<u8>) -> Result<Cites, Erreur> {
+    if contenu.iter().filter(|c| **c == b'[').count() > TABLEAUX_MAX {
+        return Err(Erreur::PagesImpossibles);
+    }
+    // Lues une par une, car les garder toutes demande beaucoup de mémoire. Mais la
+    // lecture s'arrête en silence à la première erreur : elle doit atteindre ce repère
+    const REPERE: &str = "FinDuContenu";
+    contenu.push(b'\n');
+    contenu.extend(REPERE.as_bytes());
+
+    let mut cites = Cites {
+        noms: HashSet::new(),
+        image: false,
+        poids: 0,
+    };
+    for couleur in COULEURS_PAR_DEFAUT {
+        cites.ajouter("ColorSpace", couleur.as_bytes())?;
+    }
+    let mut complet = false;
+    for operation in Content::decode_iter(&contenu) {
+        let operation = operation.map_err(refus)?;
         let operandes = &operation.operands;
+        complet = operation.operator == REPERE && operandes.is_empty();
         let categorie = match operation.operator.as_str() {
             "Do" => "XObject",
             "Tf" => "Font",
@@ -698,22 +589,47 @@ fn noms_cites(contenu: &[u8]) -> Result<Vec<Nom>, Erreur> {
                 let [Object::Stream(image)] = operandes.as_slice() else {
                     return Err(Erreur::PagesImpossibles);
                 };
-                for cle in [b"CS".as_slice(), b"ColorSpace"] {
-                    let espace = match image.dict.get(cle) {
-                        Ok(Object::Array(liste)) => liste.as_slice(),
-                        Ok(seul) => std::slice::from_ref(seul),
-                        Err(_) => &[],
-                    };
-                    let cites = espace.iter().filter_map(|o| o.as_name().ok());
-                    noms.extend(cites.map(|nom| ("ColorSpace", nom.to_vec())));
-                }
+                cites.image_en_ligne(&image.dict)?;
                 continue;
             }
             _ => continue,
         };
         if let Some(nom) = operandes.iter().rev().find_map(|o| o.as_name().ok()) {
-            noms.insert((categorie, nom.to_vec()));
+            cites.ajouter(categorie, nom)?;
         }
     }
-    Ok(noms.into_iter().collect())
+    if !complet {
+        return Err(Erreur::PagesImpossibles);
+    }
+    Ok(cites)
+}
+
+impl Cites {
+    fn ajouter(&mut self, categorie: &'static str, nom: &[u8]) -> Result<(), Erreur> {
+        if self.noms.insert((categorie, nom.to_vec())) {
+            self.poids += nom.len() + 100;
+        }
+        if self.poids > NOMS_MAX {
+            return Err(Erreur::PagesImpossibles);
+        }
+        Ok(())
+    }
+
+    fn image_en_ligne(&mut self, image: &Dictionary) -> Result<(), Erreur> {
+        let masque = [b"IM".as_slice(), b"ImageMask"]
+            .iter()
+            .any(|cle| image.get(cle).and_then(Object::as_bool).unwrap_or(false));
+        self.image |= !masque;
+        for cle in [b"CS".as_slice(), b"ColorSpace"] {
+            let espace = match image.get(cle) {
+                Ok(Object::Array(liste)) => liste.as_slice(),
+                Ok(seul) => std::slice::from_ref(seul),
+                Err(_) => &[],
+            };
+            for nom in espace.iter().filter_map(|o| o.as_name().ok()) {
+                self.ajouter("ColorSpace", nom)?;
+            }
+        }
+        Ok(())
+    }
 }

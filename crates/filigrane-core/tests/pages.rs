@@ -532,3 +532,260 @@ fn choix_invalide() {
         assert!(matches!(e, Erreur::PagesInvalides), "{e}");
     }
 }
+
+fn cadre(valeurs: [i64; 4]) -> Object {
+    Object::Array(valeurs.map(Object::from).to_vec())
+}
+
+/// PDF fait de ces pages, chacune de 200 × 200 sauf indication contraire.
+fn assembler(mut doc: Pdf, pages: Vec<Dictionary>, mut catalogue: Dictionary) -> Vec<u8> {
+    let racine = doc.new_object_id();
+    let mut enfants: Vec<Object> = vec![];
+    for mut page in pages {
+        page.set("Type", "Page");
+        page.set("Parent", racine);
+        enfants.push(doc.add_object(page).into());
+    }
+    let nombre = enfants.len() as i64;
+    let arbre = dictionary! {
+        "Type" => "Pages", "Kids" => enfants, "Count" => nombre,
+        "MediaBox" => cadre([0, 0, 200, 200]),
+    };
+    doc.objects.insert(racine, Object::Dictionary(arbre));
+    catalogue.set("Type", "Catalog");
+    catalogue.set("Pages", racine);
+    let catalogue = doc.add_object(catalogue);
+    doc.trailer.set("Root", catalogue);
+    let mut octets = Vec::new();
+    doc.save_to(&mut octets).unwrap();
+    octets
+}
+
+fn nouveau() -> Pdf {
+    Pdf::with_version("1.7")
+}
+
+fn verifier_refus(nom: &str, pdf: Vec<u8>) {
+    let resultat = extraire(pdf, &[0]).map(|_| ());
+    assert!(
+        matches!(resultat, Err(Erreur::PagesImpossibles)),
+        "{nom} : {resultat:?}"
+    );
+}
+
+#[test]
+fn planche_decoupee_refusee() {
+    let planche = "BT /F1 24 Tf 50 100 Td (PUBLIC-1) Tj 400 0 Td (SECRET-2) Tj ET";
+    let gauche = dictionary! { "MediaBox" => cadre([0, 0, 400, 400]) };
+    let droite = dictionary! { "MediaBox" => cadre([400, 0, 800, 400]) };
+    let rognee = |x| {
+        dictionary! {
+            "MediaBox" => cadre([0, 0, 800, 400]), "CropBox" => cadre([x, 0, x + 400, 400]),
+        }
+    };
+    for (nom, duplique, cadres) in [
+        ("même flux", false, [gauche.clone(), droite.clone()]),
+        ("flux dupliqué", true, [gauche.clone(), droite]),
+        ("même flux, rogné", false, [rognee(0), rognee(400)]),
+        // Le cadre de la première page vient de l'arbre des pages
+        ("cadre hérité", false, [Dictionary::new(), gauche]),
+    ] {
+        let mut doc = nouveau();
+        let premier = doc.add_object(flux(dictionary! {}, planche));
+        let mut second = premier;
+        if duplique {
+            let mut copie = flux(dictionary! {}, format!("{planche}\n"));
+            copie.compress().unwrap();
+            second = doc.add_object(copie);
+        }
+        let mut pages = cadres.to_vec();
+        pages[0].set("Contents", premier);
+        pages[1].set("Contents", vec![second.into()]);
+        verifier_refus(nom, assembler(doc, pages, dictionary! {}));
+    }
+}
+
+#[test]
+fn en_tete_partage_accepte() {
+    // Même cadre pour l'en-tête commun ; seuls `q` et `Q` sont communs à la troisième page
+    let mut doc = nouveau();
+    let mut ajouter = |texte: &str| Object::from(doc.add_object(flux(dictionary! {}, texte)));
+    let (q, fin) = (ajouter("q"), ajouter("Q\n"));
+    let en_tete = ajouter("0 0 1 rg 0 180 200 20 re f");
+    let pages = (1..=3)
+        .map(|n| {
+            let texte = ajouter(&format!("BT /F1 12 Tf 20 20 Td (TEXTE-{n}) Tj ET"));
+            if n == 3 {
+                let contenu = vec![q.clone(), texte, fin.clone()];
+                dictionary! { "Contents" => contenu, "MediaBox" => cadre([0, 0, 300, 300]) }
+            } else {
+                dictionary! { "Contents" => vec![q.clone(), en_tete.clone(), fin.clone(), texte] }
+            }
+        })
+        .collect();
+    let pdf = assembler(doc, pages, dictionary! {});
+    let copie = extraire(pdf.clone(), &[0]).unwrap();
+    assert!(rendre(&pdf) == rendre(&copie));
+    assert!(contient(&copie, "TEXTE-1") && !contient(&copie, "TEXTE-2"));
+}
+
+/// Case à cocher, dont l'état est donné par `AS`, `V` ou le `V` du parent.
+fn case_a_cocher(etat: &str) -> Vec<u8> {
+    let mut doc = nouveau();
+    let mut ajouter = |contenu| Object::from(doc.add_object(formulaire(None, contenu)));
+    let etats = dictionary! {
+        "Oui" => ajouter("1 0 0 rg 0 0 200 200 re f"),
+        "Off" => ajouter("0 0 1 RG 20 20 160 160 re S"),
+    };
+    let parent = doc.new_object_id();
+    let mut champ = dictionary! {
+        "Type" => "Annot", "Subtype" => "Widget", "F" => 4, "FT" => "Btn", "Parent" => parent,
+        "Rect" => cadre([50, 50, 100, 100]), "AP" => dictionary! { "N" => etats },
+    };
+    let mut groupe = dictionary! { "FT" => "Btn", "T" => Object::string_literal("case") };
+    match etat {
+        "AS" => champ.set("AS", "Oui"),
+        "V" => champ.set("V", "Oui"),
+        _ => groupe.set("V", "Oui"),
+    }
+    let champ = doc.add_object(champ);
+    groupe.set("Kids", vec![champ.into()]);
+    doc.objects.insert(parent, Object::Dictionary(groupe));
+    let formulaire = dictionary! { "Fields" => vec![parent.into()] };
+    let pages = vec![
+        dictionary! { "Annots" => vec![champ.into()] },
+        dictionary! {},
+    ];
+    assembler(doc, pages, dictionary! { "AcroForm" => formulaire })
+}
+
+#[test]
+fn case_cochee_fidele_ou_refusee() {
+    let pdf = case_a_cocher("AS");
+    let avant = rendre(&pdf);
+    assert!(avant.pixels().any(|p| p.0 == [255, 0, 0]));
+    assert!(avant == rendre(&extraire(pdf, &[0]).unwrap()));
+    for etat in ["V", "V du parent"] {
+        verifier_refus(etat, case_a_cocher(etat));
+    }
+}
+
+/// Deux pages, une image JBIG2 chacune.
+fn numerise(partage: bool) -> Vec<u8> {
+    let mut doc = nouveau();
+    let commun = doc.add_object(flux(dictionary! {}, "SYMBOLES-1"));
+    let autre = doc.add_object(flux(dictionary! {}, "SYMBOLES-2"));
+    let mut pages = vec![];
+    for (n, symboles) in [(1, commun), (2, if partage { commun } else { autre })] {
+        let image = doc.add_object(flux(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+                "BitsPerComponent" => 1, "ColorSpace" => "DeviceGray", "Filter" => "JBIG2Decode",
+                "DecodeParms" => dictionary! { "JBIG2Globals" => symboles },
+            },
+            format!("NUMERISE-{n}"),
+        ));
+        let contenu = doc.add_object(flux(dictionary! {}, "/I Do"));
+        pages.push(dictionary! {
+            "Contents" => contenu,
+            "Resources" => dictionary! { "XObject" => dictionary! { "I" => image } },
+        });
+    }
+    assembler(doc, pages, dictionary! {})
+}
+
+#[test]
+fn symboles_jbig2_partages_refuses() {
+    verifier_refus("symboles partagés", numerise(true));
+    // Toutes les images qui s'en servent sont gardées
+    assert!(extraire(numerise(true), &[0, 1]).is_ok());
+    let copie = extraire(numerise(false), &[0]).unwrap();
+    assert!(contient(&copie, "SYMBOLES-1") && !contient(&copie, "SYMBOLES-2"));
+}
+
+/// Police Type 3 commune à deux pages ; le glyphe `b` ne sert qu'à la seconde.
+fn police_dessinee(glyphe_b: &str) -> Vec<u8> {
+    let mut doc = nouveau();
+    let mut ajouter = |texte: &str| Object::from(doc.add_object(flux(dictionary! {}, texte)));
+    let glyphes = dictionary! {
+        "a" => ajouter("1000 0 0 0 800 800 d1 800 0 0 800 0 0 cm BI /W 8 /H 2 /IM true ID \x0f\x33 EI"),
+        "b" => ajouter(glyphe_b),
+    };
+    let contenus = [
+        ajouter("BT /T 40 Tf 20 20 Td (a) Tj ET"),
+        ajouter("BT /T 40 Tf 20 20 Td (b) Tj ET"),
+    ];
+    let matrice: Vec<Object> = [0.001, 0.0, 0.0, 0.001, 0.0, 0.0]
+        .map(Object::from)
+        .to_vec();
+    let noms: Vec<Object> = vec![97.into(), "a".into(), "b".into()];
+    let largeurs: Vec<Object> = vec![1000.into(), 1000.into()];
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type3", "FirstChar" => 97, "LastChar" => 98,
+        "Widths" => largeurs, "FontBBox" => cadre([0, 0, 1000, 1000]), "FontMatrix" => matrice,
+        "CharProcs" => glyphes, "Encoding" => dictionary! { "Differences" => noms },
+        "Resources" => dictionary! {},
+    });
+    let pages = contenus
+        .map(|c| {
+            let polices = dictionary! { "T" => police };
+            dictionary! { "Contents" => c, "Resources" => dictionary! { "Font" => polices } }
+        })
+        .to_vec();
+    assembler(doc, pages, dictionary! {})
+}
+
+#[test]
+fn glyphes_en_image_refuses_sauf_masques() {
+    for glyphe in [
+        "1000 0 d0 1000 0 0 1000 0 0 cm BI /W 8 /H 1 /BPC 8 /CS /G ID IMAGE-22 EI",
+        "1000 0 d0 BI /W 8 /H 1 /BPC 8 /CS /G /IM false ID IMAGE-22 EI",
+        "1000 0 d0 /S1 sh",
+        // Un état graphique peut porter un masque, donc une image
+        "1000 0 d0 /G1 gs 0 0 9 9 re f",
+    ] {
+        verifier_refus(glyphe, police_dessinee(glyphe));
+    }
+    let pdf = police_dessinee("1000 0 d0 BI /W 8 /H 1 /ImageMask true ID \x0f EI");
+    let avant = rendre(&pdf);
+    assert!(avant.pixels().any(|p| p.0 != [255; 3]));
+    assert!(avant == rendre(&extraire(pdf, &[0]).unwrap()));
+}
+
+#[test]
+fn contenu_demesure_refuse() {
+    // Des tableaux vides : peu d'octets, mais beaucoup de mémoire une fois lus
+    let mut tableaux = flux(dictionary! {}, format!("[{}] TJ", "[]".repeat(600_000)));
+    tableaux.compress().unwrap();
+    let mut doc = nouveau();
+    let page = dictionary! { "Contents" => doc.add_object(tableaux) };
+    verifier_refus(
+        "tableaux",
+        assembler(doc, vec![page.clone(), page], dictionary! {}),
+    );
+
+    let mut morceau = flux(dictionary! {}, "1 0 0 1 0 0 cm\n".repeat(700_000));
+    morceau.compress().unwrap();
+    // Un seul flux de 10 Mo, cité vingt fois
+    let mut doc = nouveau();
+    let id = doc.add_object(morceau);
+    let page = dictionary! { "Contents" => vec![Object::from(id); 20] };
+    verifier_refus(
+        "contenu répété",
+        assembler(doc, vec![page.clone(), page], dictionary! {}),
+    );
+}
+
+#[test]
+fn contenu_mal_forme_refuse() {
+    // Ce qui suit l'erreur serait perdu en silence
+    for contenu in ["q Q ) /Im1 Do", "q Q (abc", "q Q 1 2", "q Q /Im1"] {
+        let mut doc = nouveau();
+        let id = doc.add_object(flux(dictionary! {}, contenu));
+        let page = dictionary! { "Contents" => id };
+        verifier_refus(
+            contenu,
+            assembler(doc, vec![page, dictionary! {}], dictionary! {}),
+        );
+    }
+}

@@ -29,5 +29,20 @@ Autre surprise : PDFium ne met pas à jour les références `Parent`, `Prev` et 
 copie, elles visent un objet au hasard.
 
 **Décision :** `lopdf` nettoie la copie. Chaque page ne garde que les ressources que son contenu
-cite, et ses champs deviennent de simples tampons, avec la même apparence. Un PDF avec des calques,
-un champ rempli sans apparence à jour, ou un glyphe qui affiche une image est refusé.
+cite, et ses champs deviennent de simples tampons, avec la même apparence.
+
+**Refusés**, car la copie pourrait garder un reste ou changer l'aspect d'une page :
+
+- calques ;
+- champ visible sans apparence à jour, ou case à cocher sans état enregistré ;
+- contenu commun à une page retirée dont le cadre est différent (planche découpée en pages) ;
+- dictionnaire de symboles JBIG2 commun à une image retirée ;
+- glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
+- contenu mal formé, ou de plus de 16 Mo par page une fois décompressé.
+
+**Limites connues, non détectées :**
+
+- Une même grande image, ou un même formulaire, placé différemment sur chaque page. Rien ne le
+  distingue d'un logo : la partie hors de la page gardée reste dans le fichier.
+- Une planche dont les pages ont le même cadre, mais déplacent le contenu commun avec `cm`.
+- Une police incorporée garde la forme des caractères de tout le document, mais pas son texte.
