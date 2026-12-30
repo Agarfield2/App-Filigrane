@@ -1,13 +1,16 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
-import { type Fichier, DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer } from "./etat";
+import {
+  type Fichier, DernierSeulement, Envois, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
+  prochainZoom, reprendreZones, resumer, reunionActive, situer, tracer,
+} from "./etat";
 import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
-  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, ...surcharge,
+  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, zones: {}, ...surcharge,
 });
 const saisie = { motif: "Location", destinataire: "", date: "29/12/2026", libre: "" };
-const base = { fichiers: [fichier()], saisie, usage: "identite" as const, logo: false };
+const base = { fichiers: [fichier()], saisie, usage: "identite" as const, logo: false, reunir: false };
 
 describe("blocage du bouton Protéger", () => {
   test("rien à signaler quand tout est prêt", () => {
@@ -74,11 +77,11 @@ test("une erreur n'empêche pas la suite", async () => {
 });
 
 test("résume le traitement", () => {
-  const b = { reussis: 1, echecs: 0, ignores: 0, annule: false };
-  expect(resumer(b)).toBe("1 fichier protégé.");
-  expect(resumer({ ...b, reussis: 2, echecs: 1, ignores: 1 })).toBe("2 fichiers protégés, 1 échec, 1 photo ignorée.");
-  expect(resumer({ ...b, reussis: 0, echecs: 2 })).toBe("Aucun fichier protégé, 2 échecs.");
-  expect(resumer({ ...b, annule: true })).toBe("Annulé. 1 fichier protégé.");
+  const b = { reussis: 1, echecs: 0, ignores: 0, annule: false, reuni: null };
+  expect(resumer(b, false)).toBe("1 fichier protégé.");
+  expect(resumer({ ...b, reussis: 2, echecs: 1, ignores: 1 }, false)).toBe("2 fichiers protégés, 1 échec, 1 photo ignorée.");
+  expect(resumer({ ...b, reussis: 0, echecs: 2 }, false)).toBe("Aucun fichier protégé, 2 échecs.");
+  expect(resumer({ ...b, annule: true }, false)).toBe("Annulé. 1 fichier protégé.");
 });
 
 test("lit les nombres à la française", () => {
@@ -94,4 +97,114 @@ test("lit les nombres à la française", () => {
 test("le navigateur ne bloque jamais « Protéger » en silence", () => {
   // Un champ refusé dans les options repliées rendait le bouton muet
   expect(page).toMatch(/<form id="formulaire"[^>]*\snovalidate/);
+});
+
+test("le zoom avance par paliers, sans dépasser", () => {
+  expect(prochainZoom(1, 1)).toBe(1.25);
+  expect(prochainZoom(4, 1)).toBe(4);
+  expect(prochainZoom(1, -1)).toBe(1);
+  expect(prochainZoom(1.5, -1)).toBe(1.25);
+});
+
+const zone = { x0: 0.1, y0: 0.1, x1: 0.5, y1: 0.5 };
+
+describe("tracé d'une zone", () => {
+  const cadre = { left: 100, top: 50, width: 200, height: 400 };
+  const verifier = (obtenue: ReturnType<typeof tracer>, attendue: typeof zone) => {
+    for (const cote of ["x0", "y0", "x1", "y1"] as const) expect(obtenue![cote]).toBeCloseTo(attendue[cote]);
+  };
+  test("dans les deux sens", () => {
+    verifier(tracer(situer({ x: 120, y: 90 }, cadre), { x: 200, y: 250 }, cadre), zone);
+    verifier(tracer(situer({ x: 200, y: 250 }, cadre), { x: 120, y: 90 }, cadre), zone);
+  });
+  test("relâché hors de la page", () => {
+    verifier(tracer(situer({ x: 120, y: 90 }, cadre), { x: 999, y: 999 }, cadre), { ...zone, x1: 1, y1: 1 });
+  });
+  test("trop petit pour être voulu", () => {
+    expect(tracer(situer({ x: 120, y: 90 }, cadre), { x: 123, y: 200 }, cadre)).toBeNull();
+  });
+  test("le début reste sur la donnée si la page défile ou s'agrandit pendant le tracé", () => {
+    const depart = situer({ x: 120, y: 90 }, cadre);
+    verifier(tracer(depart, { x: 200, y: 100 }, { ...cadre, top: -100 }), zone);
+    verifier(tracer(depart, { x: 300, y: 450 }, { ...cadre, width: 400, height: 800 }), zone);
+  });
+});
+
+test("compte les zones de toutes les pages", () => {
+  expect(nombreZones(fichier({ zones: { 0: [zone, zone], 3: [zone] } }))).toBe(3);
+});
+
+test("« Autre PDF » est bloqué tant qu'il reste des zones", () => {
+  const fichiers = [fichier({ photo: true, zones: { 0: [zone] } }), fichier()];
+  expect(blocage({ ...base, fichiers, usage: "interne" })).toMatch(/zones masquées/);
+  expect(blocage({ ...base, fichiers })).toBeNull();
+});
+
+describe("envois des zones", () => {
+  test("l'un après l'autre", async () => {
+    const journal: string[] = [];
+    const envois = new Envois();
+    for (const nom of ["a", "b"]) {
+      envois.ajouter(async () => {
+        journal.push(`${nom} part`);
+        await new Promise((ok) => setTimeout(ok, 5));
+        journal.push(`${nom} arrive`);
+      });
+    }
+    await envois.attendre();
+    expect(journal).toEqual(["a part", "a arrive", "b part", "b arrive"]);
+  });
+  test("un échec est signalé une fois et n'arrête pas les suivants", async () => {
+    const envois = new Envois();
+    const suivant = vi.fn(async () => {});
+    envois.ajouter(() => Promise.reject(new Error("refus")));
+    envois.ajouter(suivant);
+    await expect(envois.attendre()).rejects.toThrow("refus");
+    expect(suivant).toHaveBeenCalledOnce();
+    await expect(envois.attendre()).resolves.toBeUndefined();
+  });
+});
+
+test("après une répétition, demande de vérifier et compte les fichiers laissés de côté", () => {
+  expect(bilanRepetition(0)).toBe("Vérifie chaque page avant d'envoyer.");
+  expect(bilanRepetition(1)).toBe(
+    "1 fichier laissé de côté (page absente ou fichier non ouvert). Vérifie chaque page avant d'envoyer.",
+  );
+  expect(bilanRepetition(2)).toBe(
+    "2 fichiers laissés de côté (page absente ou fichier non ouvert). Vérifie chaque page avant d'envoyer.",
+  );
+});
+
+test("une liste en retard ne change pas les zones affichées", () => {
+  const affiches = [fichier({ id: 1 }), fichier({ id: 2, zones: { 0: [zone] } })];
+  // Partie du moteur avant que la zone de 1 soit retirée et celle de 2 tracée
+  const retard = [fichier({ id: 1, zones: { 0: [zone] } }), fichier({ id: 2 }), fichier({ id: 3, zones: { 1: [zone] } })];
+  expect(reprendreZones(retard, affiches).map((f) => f.zones)).toEqual([{}, { 0: [zone] }, { 1: [zone] }]);
+});
+
+describe("réunir en un seul PDF", () => {
+  const deux = [fichier({ id: 1 }), fichier({ id: 2, nom: "c.pdf" })];
+  test("seulement si coché, pour une pièce d'identité et plusieurs fichiers", () => {
+    expect(reunionActive(true, "identite", deux)).toBe(true);
+    expect(reunionActive(false, "identite", deux)).toBe(false);
+    expect(reunionActive(true, "interne", deux)).toBe(false);
+    expect(reunionActive(true, "identite", deux.slice(1))).toBe(false);
+  });
+  test("bloqué tant qu'un fichier manquerait au dossier", () => {
+    const avec = (etat: Fichier["etat"], reunir: boolean) =>
+      blocage({ ...base, fichiers: [deux[0]!, { ...deux[1]!, etat }], reunir });
+    expect(avec("mot_de_passe", true)).toBe("Saisis le mot de passe de c.pdf, ou retire-le.");
+    expect(avec("erreur", true)).toBe("Retire c.pdf : il est illisible.");
+    expect(avec("pret", true)).toBeNull();
+    expect(avec("mot_de_passe", false)).toBeNull();
+    expect(avec("erreur", false)).toBeNull();
+  });
+  test("résume la réunion", () => {
+    const b = { reussis: 0, echecs: 0, ignores: 0, annule: false, reuni: null };
+    expect(resumer({ ...b, reussis: 3, reuni: "dossier_filigrane.pdf" }, true)).toBe(
+      "3 fichiers réunis dans dossier_filigrane.pdf.",
+    );
+    expect(resumer({ ...b, echecs: 1 }, true)).toBe("Aucun PDF créé.");
+    expect(resumer({ ...b, annule: true }, true)).toBe("Annulé. Aucun PDF créé.");
+  });
 });

@@ -4,11 +4,12 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use filigrane_appli::{
-    enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu, Message,
-    Progression, Reglages, Session,
+    chemins_recus, enregistrer_preferences, lire_preferences, Apparence, BilanVu, Choix, FichierVu,
+    Message, Portee, Progression, Reglages, Repetition, Sens, Session,
 };
+use filigrane_core::Zone;
 use tauri::ipc::{Channel, Response};
-use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 use tauri_plugin_opener::OpenerExt;
 
@@ -44,13 +45,31 @@ async fn en_fond<T: Send + 'static>(
         })
 }
 
+/// Ajoute des fichiers venus de l'extérieur de la fenêtre, puis lui dit de relire la liste.
+///
+/// L'annonce ne porte pas la liste : des ajouts simultanés peuvent finir dans le désordre,
+/// et la dernière annonce reçue n'aurait pas forcément la plus complète.
+pub fn ajouter_en_fond(app: &AppHandle, chemins: Vec<PathBuf>) {
+    if chemins.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Ok(session) = app.state::<Application>().session() {
+            session.ajouter(&chemins);
+            // Un échec d'émission n'arrive qu'à la fermeture de la fenêtre
+            let _ = app.emit("fichiers", ());
+        }
+    });
+}
+
 fn fichier_preferences(app: &AppHandle) -> Option<PathBuf> {
     Some(app.path().app_config_dir().ok()?.join("preferences.json"))
 }
 
-/// Réglages de la dernière fois, et fichiers passés au lancement (« Ouvrir avec »).
+/// Rend les réglages de la dernière fois, et ajoute les fichiers passés au lancement.
 #[tauri::command]
-pub async fn etat_initial(app: AppHandle) -> Reponse<(Apparence, Vec<FichierVu>)> {
+pub async fn etat_initial(app: AppHandle) -> Reponse<Apparence> {
     let apparence = fichier_preferences(&app)
         .map(|f| lire_preferences(&f))
         .unwrap_or_default();
@@ -58,15 +77,11 @@ pub async fn etat_initial(app: AppHandle) -> Reponse<(Apparence, Vec<FichierVu>)
         session.recommencer();
         // Une seule fois : recharger la fenêtre ne doit pas ramener un fichier retiré
         static LUS: AtomicBool = AtomicBool::new(false);
-        if LUS.swap(true, Ordering::Relaxed) {
-            return Ok((apparence, session.lister()));
+        if !LUS.swap(true, Ordering::Relaxed) {
+            let dossier = std::env::current_dir().unwrap_or_default();
+            session.ajouter(&chemins_recus(std::env::args_os(), &dossier));
         }
-        let chemins: Vec<_> = std::env::args_os()
-            .skip(1)
-            .map(PathBuf::from)
-            .filter(|c| c.exists())
-            .collect();
-        Ok((apparence, session.ajouter(&chemins)))
+        Ok(apparence)
     })
     .await
 }
@@ -111,6 +126,41 @@ pub async fn definir_mot_de_passe(
         session.definir_mot_de_passe(id, &mot_de_passe)
     })
     .await
+}
+
+#[tauri::command]
+pub fn lister(etat: State<Application>) -> Reponse<Vec<FichierVu>> {
+    Ok(etat.session()?.lister())
+}
+
+#[tauri::command]
+pub fn deplacer(etat: State<Application>, id: u32, sens: Sens) -> Reponse<Vec<FichierVu>> {
+    etat.session()?.deplacer(id, sens)
+}
+
+#[tauri::command]
+pub fn definir_zones(
+    etat: State<Application>,
+    id: u32,
+    page: u32,
+    zones: Vec<Zone>,
+) -> Reponse<FichierVu> {
+    etat.session()?.definir_zones(id, page, &zones)
+}
+
+#[tauri::command]
+pub fn repeter_zones(
+    etat: State<Application>,
+    id: u32,
+    page: u32,
+    portee: Portee,
+) -> Reponse<Repetition> {
+    etat.session()?.repeter_zones(id, page, portee)
+}
+
+#[tauri::command]
+pub fn effacer_zones(etat: State<Application>, id: Option<u32>) -> Reponse<Vec<FichierVu>> {
+    Ok(etat.session()?.effacer_zones(id))
 }
 
 fn lire_choix(quoi: &str) -> Reponse<Choix> {
@@ -160,9 +210,15 @@ pub fn oublier_chemin(etat: State<Application>, quoi: String) -> Reponse<()> {
 }
 
 #[tauri::command]
-pub async fn apercu(app: AppHandle, id: u32, page: u32, reglages: Reglages) -> Reponse<Response> {
+pub async fn apercu(
+    app: AppHandle,
+    id: u32,
+    page: u32,
+    reglages: Reglages,
+    fin: bool,
+) -> Reponse<Response> {
     en_fond(app, move |session| {
-        session.apercu(id, page, &reglages).map(Response::new)
+        session.apercu(id, page, &reglages, fin).map(Response::new)
     })
     .await
 }
@@ -171,10 +227,11 @@ pub async fn apercu(app: AppHandle, id: u32, page: u32, reglages: Reglages) -> R
 pub async fn proteger(
     app: AppHandle,
     reglages: Reglages,
+    reunis: Option<Vec<u32>>,
     canal: Channel<Progression>,
 ) -> Reponse<BilanVu> {
     en_fond(app, move |session| {
-        session.proteger(&reglages, &mut |p| {
+        session.proteger(&reglages, reunis.as_deref(), &mut |p| {
             // Sans fenêtre pour l'afficher, la progression est simplement perdue
             let _ = canal.send(p);
         })

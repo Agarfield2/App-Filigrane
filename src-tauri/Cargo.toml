@@ -14,3 +14,7 @@ filigrane-core = { path = "../crates/filigrane-core" }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
+tauri-plugin-single-instance = "2"
+# Mêmes versions que Tauri : l'environnement WebView2 créé ici lui est confié
+webview2-com = "0.39"
+windows = { version = "0.62", features = ["Win32_System_Com"] }

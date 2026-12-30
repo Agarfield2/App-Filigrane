@@ -4,15 +4,18 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
-    apercu_garde, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur,
-    PageGardee, Tache,
+    apercu_garde, est_photo, fichiers_du_dossier, reunir, traiter_lot, Document, Erreur, Evenement,
+    Moteur, PageGardee, Reunion, Tache, Zone, Zones,
 };
 use image::codecs::jpeg::JpegEncoder;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{Message, Reglages, Usage};
 
 const FINESSE_APERCU: u16 = 100;
+const ZONES_PAR_PAGE: usize = 200;
+/// Même fin que les autres résultats : un dossier déposé de nouveau l'ignore.
+const NOM_REUNION: &str = "dossier_filigrane";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,6 +34,32 @@ pub struct FichierVu {
     pub pages: u32,
     pub etat: EtatFichier,
     pub message: Option<String>,
+    /// Parties masquées. En mémoire seulement, jusqu'au retrait du fichier.
+    pub zones: Zones,
+}
+
+/// Où recopier les zones d'une page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Portee {
+    /// Les autres pages du même fichier.
+    Pages,
+    /// La page de même numéro des autres fichiers.
+    Fichiers,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Sens {
+    Haut,
+    Bas,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Repetition {
+    pub fichiers: Vec<FichierVu>,
+    /// Fichiers sans cette page, ou qui ne sont pas ouverts.
+    pub ignores: usize,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,6 +91,8 @@ pub struct BilanVu {
     /// Photos laissées de côté en « Autre PDF ».
     pub ignores: usize,
     pub annule: bool,
+    /// Nom du PDF unique, si les fichiers ont été réunis.
+    pub reuni: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -84,6 +115,8 @@ impl Fichier {
             source: self.source.clone(),
             mot_de_passe: self.mot_de_passe.clone(),
             graine: self.graine,
+            zones: self.vu.zones.clone(),
+            empreinte: Some(self.graine),
         }
     }
 }
@@ -168,15 +201,12 @@ impl Session {
     fn examiner(&self, source: PathBuf) -> Fichier {
         let vu = FichierVu {
             id: 0,
-            nom: source
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
+            nom: nom_de(&source),
             photo: est_photo(&source),
             pages: 0,
             etat: EtatFichier::Pret,
             message: None,
+            zones: Zones::new(),
         };
         let graine = Tache::nouvelle(source.clone()).graine;
         let mut fichier = Fichier {
@@ -224,6 +254,22 @@ impl Session {
         donnees.vues()
     }
 
+    /// Échange un fichier avec son voisin ; sans effet au bout de la liste.
+    pub fn deplacer(&self, id: u32, sens: Sens) -> Result<Vec<FichierVu>, Message> {
+        let mut donnees = self.donnees();
+        donnees.trouver(id)?;
+        if let Some(position) = donnees.fichiers.iter().position(|f| f.vu.id == id) {
+            let voisin = match sens {
+                Sens::Haut => position.checked_sub(1),
+                Sens::Bas => Some(position + 1).filter(|v| *v < donnees.fichiers.len()),
+            };
+            if let Some(voisin) = voisin {
+                donnees.fichiers.swap(position, voisin);
+            }
+        }
+        Ok(donnees.vues())
+    }
+
     pub fn vider(&self) -> Vec<FichierVu> {
         let mut donnees = self.donnees();
         donnees.fichiers.clear();
@@ -246,6 +292,84 @@ impl Session {
         resultat?;
         fichier.mot_de_passe = Some(mdp.to_owned());
         Ok(vu)
+    }
+
+    /// Remplace les zones d'une page. Une liste vide n'en laisse aucune.
+    pub fn definir_zones(&self, id: u32, page: u32, zones: &[Zone]) -> Result<FichierVu, Message> {
+        let zones = zones
+            .iter()
+            .map(|z| Zone::nouvelle(z.x0, z.y0, z.x1, z.y1))
+            .collect::<Result<Vec<_>, _>>()?;
+        verifier_nombre(&zones)?;
+        let mut donnees = self.donnees();
+        let vu = &mut donnees.trouver(id)?.vu;
+        if page >= vu.pages {
+            return Err(page_absente());
+        }
+        if zones.is_empty() {
+            vu.zones.remove(&page);
+        } else {
+            vu.zones.insert(page, zones);
+        }
+        Ok(vu.clone())
+    }
+
+    /// Recopie les zones d'une page ailleurs, en gardant celles qui s'y trouvent.
+    /// Tout ou rien : une erreur laisse chaque fichier comme il était.
+    pub fn repeter_zones(&self, id: u32, page: u32, portee: Portee) -> Result<Repetition, Message> {
+        let mut donnees = self.donnees();
+        let source = &donnees.trouver(id)?.vu;
+        if page >= source.pages {
+            return Err(page_absente());
+        }
+        let modele = source.zones.get(&page).cloned().unwrap_or_default();
+
+        let mut ignores = 0;
+        let mut cibles = Vec::new();
+        for (position, fichier) in donnees.fichiers.iter().enumerate() {
+            let vu = &fichier.vu;
+            match portee {
+                Portee::Pages if vu.id == id => {
+                    let autres = (0..vu.pages).filter(|p| *p != page);
+                    cibles.extend(autres.map(|p| (position, p)));
+                }
+                Portee::Fichiers if vu.id != id && page < vu.pages => cibles.push((position, page)),
+                Portee::Fichiers if vu.id != id => ignores += 1,
+                _ => {}
+            }
+        }
+        let mut nouvelles = Vec::with_capacity(cibles.len());
+        for (position, p) in cibles {
+            let presentes = donnees.fichiers[position].vu.zones.get(&p);
+            let mut zones = presentes.cloned().unwrap_or_default();
+            for zone in &modele {
+                if !zones.contains(zone) {
+                    zones.push(*zone);
+                }
+            }
+            verifier_nombre(&zones)?;
+            if !zones.is_empty() {
+                nouvelles.push((position, p, zones));
+            }
+        }
+        for (position, p, zones) in nouvelles {
+            donnees.fichiers[position].vu.zones.insert(p, zones);
+        }
+        Ok(Repetition {
+            fichiers: donnees.vues(),
+            ignores,
+        })
+    }
+
+    /// Retire les zones d'un fichier, ou de tous avec `None`.
+    pub fn effacer_zones(&self, id: Option<u32>) -> Vec<FichierVu> {
+        let mut donnees = self.donnees();
+        for fichier in &mut donnees.fichiers {
+            if id.is_none_or(|id| id == fichier.vu.id) {
+                fichier.vu.zones.clear();
+            }
+        }
+        donnees.vues()
     }
 
     /// Retient un chemin choisi dans une boîte de dialogue et rend son nom.
@@ -274,8 +398,19 @@ impl Session {
         (donnees.sortie, donnees.logo, donnees.police) = (None, None, None);
     }
 
-    /// Page filigranée, en JPEG.
-    pub fn apercu(&self, id: u32, page: u32, reglages: &Reglages) -> Result<Vec<u8>, Message> {
+    /// Page filigranée, en JPEG. `fin` : à la finesse du résultat, pour zoomer.
+    pub fn apercu(
+        &self,
+        id: u32,
+        page: u32,
+        reglages: &Reglages,
+        fin: bool,
+    ) -> Result<Vec<u8>, Message> {
+        let finesse = if fin {
+            reglages.apparence.finesse
+        } else {
+            FINESSE_APERCU
+        };
         let (tache, logo, police, mut gardee) = {
             let mut donnees = self.donnees();
             let tache = donnees.trouver(id)?.tache();
@@ -283,14 +418,7 @@ impl Session {
             (tache, donnees.logo.clone(), donnees.police.clone(), gardee)
         };
         let style = reglages.style(logo.as_deref(), police.as_deref())?;
-        let image = apercu_garde(
-            self.moteur,
-            &tache,
-            page,
-            &style,
-            FINESSE_APERCU,
-            &mut gardee,
-        )?;
+        let image = apercu_garde(self.moteur, &tache, page, &style, finesse, &mut gardee)?;
         {
             let mut donnees = self.donnees();
             // Le fichier a pu être retiré pendant le calcul
@@ -305,9 +433,12 @@ impl Session {
         Ok(octets)
     }
 
+    /// `reunis` : un seul PDF pour ces fichiers, dans cet ordre. Ce doit être la liste
+    /// entière. Sans effet en « Autre PDF » ou avec un seul fichier.
     pub fn proteger(
         &self,
         reglages: &Reglages,
+        reunis: Option<&[u32]>,
         signaler: &mut dyn FnMut(Progression),
     ) -> Result<BilanVu, Message> {
         if self.occupe.swap(true, Ordering::AcqRel) {
@@ -322,6 +453,19 @@ impl Session {
         let (ids, taches, total, sortie, logo, police) = {
             let d = self.donnees();
             let interne = reglages.apparence.usage == Usage::Interne;
+            // Un ajout peut être en cours : le PDF ne doit contenir que ce qui est à l'écran
+            if let Some(affiches) = reunis.filter(|_| !interne) {
+                if !d.fichiers.iter().map(|f| &f.vu.id).eq(affiches) {
+                    return Err(Message::nouveau(
+                        "liste",
+                        "Aucun PDF créé : la liste vient de changer. Vérifie-la, puis recommence.",
+                    ));
+                }
+            }
+            // Avant d'écarter les photos : leurs zones non plus ne doivent pas se perdre
+            if interne && d.fichiers.iter().any(|f| !f.vu.zones.is_empty()) {
+                return Err(Erreur::MasquageImpossible.into());
+            }
             let (ids, taches): (Vec<_>, Vec<_>) = d
                 .fichiers
                 .iter()
@@ -357,11 +501,7 @@ impl Session {
                     page: page + 1,
                 },
                 Evenement::Fini { index, sortie } => {
-                    let nom = sortie
-                        .file_name()
-                        .unwrap_or_default()
-                        .to_string_lossy()
-                        .into_owned();
+                    let nom = nom_de(&sortie);
                     self.donnees().dernier_resultat = Some(sortie);
                     Progression::Fini {
                         id: ids[index],
@@ -374,6 +514,34 @@ impl Session {
                 },
             });
         };
+        if reunis.is_some() && reglages.apparence.usage == Usage::Identite && taches.len() > 1 {
+            let reunion = reunir(
+                self.moteur,
+                &taches,
+                &style,
+                sortie.as_deref(),
+                NOM_REUNION,
+                &self.annuler,
+                &mut suivre,
+            )?;
+            let mut bilan = BilanVu {
+                reussis: 0,
+                echecs: 0,
+                ignores: 0,
+                annule: false,
+                reuni: None,
+            };
+            match reunion {
+                Reunion::Finie(chemin) => {
+                    bilan.reussis = taches.len();
+                    bilan.reuni = Some(nom_de(&chemin));
+                    self.donnees().dernier_resultat = Some(chemin);
+                }
+                Reunion::Echouee => bilan.echecs = 1,
+                Reunion::Annulee => bilan.annule = true,
+            }
+            return Ok(bilan);
+        }
         let bilan = traiter_lot(
             self.moteur,
             &taches,
@@ -387,6 +555,7 @@ impl Session {
             echecs: bilan.echecs,
             ignores: total - taches.len(),
             annule: bilan.annule,
+            reuni: None,
         })
     }
 
@@ -397,6 +566,23 @@ impl Session {
     pub fn dernier_resultat(&self) -> Option<PathBuf> {
         self.donnees().dernier_resultat.clone()
     }
+}
+
+fn nom_de(chemin: &Path) -> String {
+    let nom = chemin.file_name().unwrap_or_default();
+    nom.to_string_lossy().into_owned()
+}
+
+fn verifier_nombre(zones: &[Zone]) -> Result<(), Message> {
+    if zones.len() > ZONES_PAR_PAGE {
+        let texte = format!("{ZONES_PAR_PAGE} zones au maximum par page.");
+        return Err(Message::nouveau("masquage", texte));
+    }
+    Ok(())
+}
+
+fn page_absente() -> Message {
+    Message::nouveau("inconnu", "Cette page n'existe pas.")
 }
 
 /// Rend la session disponible, même si le traitement s'interrompt.

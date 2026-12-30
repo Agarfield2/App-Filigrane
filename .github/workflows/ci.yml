@@ -65,6 +65,8 @@ jobs:
           Get-ChildItem target/release/bundle/nsis/*.exe | Get-FileHash -Algorithm SHA256 |
             ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } |
             Set-Content target/release/bundle/nsis/SHA256SUMS.txt
+      - name: Installer, contrôler les raccourcis, désinstaller
+        run: ./outils/essai-installateur.ps1 (Get-Item target/release/bundle/nsis/*-setup.exe).FullName
       - uses: actions/upload-artifact@v7
         with:
           name: installateur-windows

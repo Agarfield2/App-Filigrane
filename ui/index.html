@@ -24,11 +24,24 @@
         </div>
         <ul id="fichiers"></ul>
         <p id="liste-vide" class="aide">PDF, JPG ou PNG. Tu peux aussi déposer un dossier.</p>
+        <div id="reunion" hidden>
+          <label class="case"><input type="checkbox" id="reunir" autocomplete="off" />
+            Réunir en un seul PDF, dans l'ordre de la liste</label>
+          <p id="reunion-manquant" class="note" role="status"></p>
+        </div>
       </section>
 
       <section class="apercu" aria-label="Aperçu">
-        <div id="cadre">
-          <img id="page" alt="" hidden />
+        <div id="outils" role="group" aria-label="Outils de la page">
+          <button type="button" id="masquer" class="identite" aria-pressed="false">Masquer une zone</button>
+          <button type="button" id="zoom-moins" aria-label="Réduire">−</button>
+          <button type="button" id="zoom-valeur" aria-label="Revenir à 100 %" title="Revenir à 100 %">100 %</button>
+          <button type="button" id="zoom-plus" aria-label="Agrandir" title="Agrandir (Ctrl + molette)">+</button>
+        </div>
+        <div id="scene">
+          <div id="cadre" tabindex="0" role="group" aria-label="Page">
+            <div id="feuille" hidden><img id="page" alt="" draggable="false" /><div id="calque"></div></div>
+          </div>
           <p id="apercu-message" class="aide" role="status">L'aperçu apparaîtra ici.</p>
         </div>
         <nav id="pages" aria-label="Pages" hidden>
@@ -36,6 +49,12 @@
           <span id="numero"></span>
           <button type="button" id="suivante" aria-label="Page suivante">▶</button>
         </nav>
+        <div id="zones" role="group" aria-label="Zones masquées" hidden>
+          <span id="zones-nombre"></span>
+          <button type="button" id="repeter-pages" class="discret">Répéter sur toutes les pages</button>
+          <button type="button" id="repeter-fichiers" class="discret">Répéter sur tous les fichiers</button>
+          <button type="button" id="effacer-zones" class="discret">Tout effacer</button>
+        </div>
       </section>
     </main>
 
@@ -65,6 +84,11 @@
         <p id="avertissement" class="note" hidden>
           Le texte du PDF reste sélectionnable, mais ce filigrane s'enlève facilement. Le PDF garde
           aussi ses métadonnées et ses pièces jointes. Pour une pièce d'identité, choisis l'autre option.
+        </p>
+
+        <p id="zones-bloquees" class="note" role="status" hidden>
+          <span></span>
+          <button type="button" id="effacer-toutes" class="discret">Effacer toutes les zones</button>
         </p>
 
         <details id="avance">
@@ -128,7 +152,7 @@
     </form>
 
     <dialog id="infos" aria-labelledby="titre-infos">
-      <h1 id="titre-infos">Filigrane 0.1.0</h1>
+      <h1 id="titre-infos">Filigrane 0.2.0</h1>
       <p>Application gratuite, sous licence MIT. Tout le traitement se fait sur ton ordinateur.</p>
       <p><strong>Ce n'est pas un outil officiel.</strong> Le rendu reprend la méthode publiée par
         DossierFacile (MTES-MCT, licence MIT).</p>

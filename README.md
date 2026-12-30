@@ -25,9 +25,26 @@ signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
 1. Dépose tes fichiers ou un dossier dans la fenêtre, ou clique sur la zone de dépôt.
 2. Indique le destinataire et le motif. La date du jour est déjà remplie : tu peux la changer
    ou l'effacer.
-3. Contrôle l'aperçu, puis clique sur **Protéger**.
+3. Si une information ne regarde pas le destinataire (numéro de sécurité sociale, IBAN…), clique
+   sur **Masquer une zone** et trace un rectangle dessus. Tu peux le répéter sur les autres pages
+   ou les autres fichiers : vérifie alors chaque page.
+4. Pour envoyer un seul fichier (recto et verso d'une carte, dossier complet…), coche **Réunir en
+   un seul PDF** et range les fichiers avec ▲ et ▼.
+5. Contrôle l'aperçu, en zoomant si besoin (Ctrl + molette), puis clique sur **Protéger**.
+
+Depuis l'Explorateur, sur un PDF, un JPG ou un PNG :
+
+- **Maj + clic droit**, puis **Protéger avec Filigrane** (sous Windows 10, un clic droit suffit) ;
+- ou clic droit, **Ouvrir avec**, puis **Filigrane**.
+
+Les fichiers rejoignent la fenêtre déjà ouverte. Au-delà de 15 fichiers, Windows peut masquer le
+raccourci : dépose plutôt le dossier dans la fenêtre. Avant de réunir des fichiers ouverts ainsi,
+vérifie leur ordre. Si Windows demande quelle application utiliser, ne choisis pas *Toujours* :
+Filigrane deviendrait l'application par défaut.
 
 Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
+Des fichiers réunis donnent `dossier_filigrane.pdf`, à côté du premier. Si l'un d'eux échoue, aucun
+PDF n'est créé : un dossier incomplet pourrait passer pour complet.
 L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 
 | | Pièce d'identité, justificatif | Autre PDF (contrat, devis, cours…) |
@@ -35,15 +52,18 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 | Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |
 | Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** |
+| Masquer une zone | oui, l'information est absente du résultat | non |
 | Retirer le filigrane | difficile sur une carte ou une photo, **plus facile sur du texte noir** | facile |
 
 ## Vie privée
 
 - L'application n'envoie rien et ne contient ni compte, ni publicité, ni statistiques.
-- Seuls les réglages d'aspect sont retenus. Le destinataire, le motif et les mots de
-  passe ne sont jamais enregistrés.
+- Seuls les réglages d'aspect sont retenus. Le destinataire, le motif, les mots de
+  passe et les zones masquées ne sont jamais enregistrés.
 - L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. L'application
   lui coupe l'accès à Internet. S'il manque, l'installateur le télécharge chez Microsoft.
+- Si l'affichage plante, aucun rapport n'est envoyé à Microsoft. Celui que Windows garde sur le
+  PC est effacé au lancement suivant de Filigrane.
 - Si ton dossier est synchronisé (OneDrive, Google Drive…), ce service met lui-même
   tes fichiers en ligne.
 
@@ -57,7 +77,11 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 - Des copies du même document avec des textes différents (autre destinataire, autre date)
   peuvent être combinées pour le rendre illisible. À une même personne, renvoie le même
   fichier plutôt que d'en créer un nouveau.
-- Il peut recouvrir un QR code : vérifie qu'il se scanne encore.
+- Masquer une zone n'agit que sur le résultat : l'original garde tout, et le nom du fichier peut
+  lui aussi contenir une information.
+- Une information masquée peut se trouver ailleurs sur la page : QR code, code-barres, bande de
+  lecture d'une carte d'identité. Masque-les aussi.
+- Le filigrane peut recouvrir un QR code : vérifie qu'il se scanne encore.
 - Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
 - N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
 - Un PDF dont une page est illisible est refusé en entier.

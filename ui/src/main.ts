@@ -1,8 +1,10 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  DernierSeulement, blocage, dateAffichee, dateDuJour, nombreOuRien, resumer,
+  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, manquant, nombreZones,
+  reprendreZones, resumer, reunionActive,
 } from "./etat";
+import { creerVue } from "./vue";
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
 const champ = (id: string) => $<HTMLInputElement>(id);
@@ -70,23 +72,116 @@ const DEPART: Apparence = {
 
 // ---------- Aperçu ----------
 
-const image = $<HTMLImageElement>("page");
+const vue = creerVue({ surZoom: () => {
+  // Plus de détails seulement une fois la page agrandie
+  if (vue.zoom() > 1 !== fin) rafraichirApercu(300);
+}, surZones: (zones) => changerZones(zones) });
+/** Finesse du dernier aperçu demandé. */
+let fin = false;
+const cle = (id: number, numero: number) => `${id}:${numero}`;
 
-function montrerApercu(octets: ArrayBuffer | null, message = ""): void {
-  if (image.src) URL.revokeObjectURL(image.src);
-  if (octets) image.src = URL.createObjectURL(new Blob([octets], { type: "image/jpeg" }));
-  else image.removeAttribute("src");
-  image.hidden = !octets;
-  $("apercu-message").textContent = message;
+interface DemandeApercu { id: number; page: number; reglages: api.Reglages; fin: boolean }
+interface ApercuRecu { octets: ArrayBuffer; cle: string }
+
+const apercus = new DernierSeulement<DemandeApercu, ApercuRecu>(
+  // Les zones d'abord : un aperçu sans elles montrerait ce qu'elles cachent
+  async (d) => (await envois.calmer(), { octets: await api.apercu(d.id, d.page, d.reglages, d.fin), cle: cle(d.id, d.page) }),
+  (recu) => vue.montrer(recu.octets, recu.cle),
+  (erreur) => vue.vider(api.lireErreur(erreur)),
+);
+
+// ---------- Zones masquées ----------
+
+const envois = new Envois();
+/** Dernier envoi de chaque page, avec les zones que le moteur a acceptées avant lui. */
+const enAttente = new Map<string, { envoi: symbol; acceptees: Zone[] }>();
+/** Une répétition ou un effacement est en cours. */
+let zonesFigees = false;
+
+const zonesDe = (id: number, numero: number) => fichiers.find((f) => f.id === id)?.zones[numero] ?? [];
+
+function noterZones(id: number, numero: number, zones: Zone[]): void {
+  fichiers = fichiers.map((f) => {
+    if (f.id !== id) return f;
+    const { [numero]: _, ...autres } = f.zones;
+    return { ...f, zones: zones.length > 0 ? { ...autres, [numero]: zones } : autres };
+  });
 }
 
-interface DemandeApercu { id: number; page: number; reglages: api.Reglages }
+/** Affiche les zones tout de suite, puis les confie au moteur. */
+function changerZones(zones: Zone[]): void {
+  if (actif === null) return;
+  const [id, numero, envoi] = [actif, page, Symbol()];
+  const suivi = cle(id, numero);
+  enAttente.set(suivi, { envoi, acceptees: enAttente.get(suivi)?.acceptees ?? zonesDe(id, numero) });
+  noterZones(id, numero, zones);
+  resultats.clear();
+  apercus.oublier();
+  envois.ajouter(async () => {
+    const attente = enAttente.get(suivi)!;
+    try {
+      await api.definirZones(id, numero, zones);
+      attente.acceptees = zones;
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    } finally {
+      const dernier = enAttente.get(suivi)!;
+      dernier.acceptees = attente.acceptees;
+      if (dernier.envoi === envoi) {
+        enAttente.delete(suivi);
+        noterZones(id, numero, dernier.acceptees);
+      }
+      afficher();
+    }
+  });
+  afficher();
+  rafraichirApercu();
+}
 
-const apercus = new DernierSeulement<DemandeApercu, ArrayBuffer>(
-  (d) => api.apercu(d.id, d.page, d.reglages),
-  (octets) => montrerApercu(octets),
-  (erreur) => montrerApercu(null, api.lireErreur(erreur)),
-);
+/** Répète ou efface des zones, une fois les tracés précédents reçus par le moteur. */
+function agirSurZones(action: () => Promise<Fichier[]>): void {
+  zonesFigees = true;
+  resultats.clear();
+  afficher();
+  envois.ajouter(async () => {
+    try {
+      const recus = await action();
+      // Après l'attente : un fichier a pu être ajouté entre-temps
+      fichiers = reprendreZones(fichiers, recus);
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    } finally {
+      zonesFigees = false;
+      afficher();
+      rafraichirApercu();
+    }
+  });
+}
+
+function repeter(portee: "pages" | "fichiers"): void {
+  if (actif === null) return;
+  const [id, numero] = [actif, page];
+  agirSurZones(async () => {
+    const { fichiers: liste, ignores } = await api.repeterZones(id, numero, portee);
+    informer(bilanRepetition(ignores));
+    return liste;
+  });
+}
+
+function afficherZones(usage: Usage): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  const ici = fichier?.zones[page]?.length ?? 0;
+  const figees = occupe || zonesFigees;
+  $("zones").hidden = usage === "interne" || !fichier || nombreZones(fichier) === 0;
+  $("zones-nombre").textContent = `${ici || "Aucune"} zone${ici > 1 ? "s" : ""} sur cette page`;
+  $("repeter-pages").hidden = !fichier || fichier.pages < 2;
+  $("repeter-fichiers").hidden = fichiers.length < 2;
+  champ("repeter-pages").disabled = champ("repeter-fichiers").disabled = figees || ici === 0;
+  champ("effacer-zones").disabled = champ("effacer-toutes").disabled = figees;
+  $("zones-bloquees").hidden = usage === "identite" || !fichiers.some((f) => nombreZones(f) > 0);
+}
 
 let minuterie: number | undefined;
 
@@ -96,15 +191,16 @@ function rafraichirApercu(delai = 0): void {
     const fichier = fichiers.find((f) => f.id === actif);
     const saisie = lireSaisie();
     const usage = lireUsage();
-    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo }) : null;
+    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo, reunir: false }) : null;
     if (!fichier || fichier.etat !== "pret" || raison) {
       apercus.oublier();
-      montrerApercu(null, fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
+      vue.vider(fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
       return;
     }
-    if (image.hidden) $("apercu-message").textContent = "Préparation de l'aperçu…";
-    image.alt = `Aperçu de ${fichier.nom}, page ${page + 1}`;
-    apercus.demander({ id: fichier.id, page, reglages: { saisie, apparence: lireApparence() } });
+    vue.attendre("Préparation de l'aperçu…", cle(fichier.id, page));
+    vue.decrire(`Aperçu de ${fichier.nom}, page ${page + 1}`);
+    fin = vue.zoom() > 1;
+    apercus.demander({ id: fichier.id, page, reglages: { saisie, apparence: lireApparence() }, fin });
   }, delai);
 }
 
@@ -127,7 +223,10 @@ function detail(f: Fichier): HTMLElement {
   if (f.photo && lireUsage() === "interne") {
     return creer("small", { textContent: "Photo : ignorée, ce choix n'accepte que les PDF" });
   }
-  return creer("small", { textContent: f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}` });
+  const nature = f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}`;
+  const zones = nombreZones(f);
+  const masquees = zones > 0 ? ` · ${zones} zone${zones > 1 ? "s" : ""} masquée${zones > 1 ? "s" : ""}` : "";
+  return creer("small", { textContent: nature + masquees });
 }
 
 function ligneMotDePasse(f: Fichier): HTMLFormElement {
@@ -152,9 +251,42 @@ function ligneMotDePasse(f: Fichier): HTMLFormElement {
   return formulaire;
 }
 
-function ligne(f: Fichier): HTMLLIElement {
+const enReunion = () => reunionActive(champ("reunir").checked, lireUsage(), fichiers);
+
+/** Passe par les envois : « Protéger » attend ainsi le nouvel ordre. */
+function deplacer(id: number, sens: "haut" | "bas"): void {
+  resultats.clear();
+  envois.ajouter(async () => {
+    try {
+      recevoir(await api.deplacer(id, sens));
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    }
+    // Le bouton suit son fichier ; au bout de la liste, l'autre prend le relais
+    const boutons = [...document.querySelectorAll<HTMLButtonElement>(`[data-id="${id}"] .ordre button`)];
+    const suivi = boutons.find((b) => b.dataset.sens === sens && !b.disabled) ?? boutons.find((b) => !b.disabled);
+    suivi?.focus();
+  });
+}
+
+function boutonsOrdre(f: Fichier, position: number): HTMLElement {
+  const bouton = (sens: "haut" | "bas", signe: string, verbe: string, bout: boolean) => {
+    const b = creer("button", { type: "button", textContent: signe, disabled: occupe || bout });
+    b.setAttribute("aria-label", `${verbe} ${f.nom}`);
+    b.dataset.sens = sens;
+    b.addEventListener("click", () => deplacer(f.id, sens));
+    return b;
+  };
+  return creer("div", { className: "ordre" },
+    bouton("haut", "▲", "Monter", position === 0),
+    bouton("bas", "▼", "Descendre", position === fichiers.length - 1));
+}
+
+function ligne(f: Fichier, position: number): HTMLLIElement {
+  const reunir = enReunion();
   const choisir = creer("button", { type: "button", className: "choisir", title: f.nom },
-    creer("span", { className: "nom", textContent: f.nom }), detail(f));
+    creer("span", { className: "nom", textContent: reunir ? `${position + 1}. ${f.nom}` : f.nom }), detail(f));
   if (f.id === actif) choisir.setAttribute("aria-current", "true");
   choisir.addEventListener("click", () => selectionner(f.id));
   const retirer = creer("button", { type: "button", className: "retirer", textContent: "✕", disabled: occupe });
@@ -162,6 +294,10 @@ function ligne(f: Fichier): HTMLLIElement {
   retirer.addEventListener("click", () => tenter(async () => recevoir(await api.retirer(f.id))));
   const li = creer("li", { className: f.id === actif ? "actif" : "" }, choisir, retirer);
   li.dataset.id = String(f.id);
+  if (reunir) {
+    li.classList.add("range");
+    retirer.before(boutonsOrdre(f, position));
+  }
   if (f.etat === "mot_de_passe") li.append(ligneMotDePasse(f));
   return li;
 }
@@ -186,10 +322,21 @@ function afficherReglages(): void {
   $("avertissement").hidden = usage === "identite";
   document.querySelectorAll<HTMLElement>(".interne").forEach((e) => (e.hidden = usage !== "interne"));
   document.querySelectorAll<HTMLElement>(".identite").forEach((e) => (e.hidden = usage !== "identite"));
+  if (usage === "interne") vue.masquage(false);
+  afficherZones(usage);
+  if (actif === null) {
+    vue.zones([], "", false);
+  } else {
+    vue.zones(zonesDe(actif, page), cle(actif, page), usage === "identite" && !occupe && !zonesFigees);
+  }
   $("bloc-couleur").hidden = champ("teinte").value !== "choix";
   $("nom-taille").textContent = logo && usage === "interne" ? "Largeur (points)" : "Taille (points)";
 
-  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo });
+  $("reunion").hidden = usage !== "identite" || fichiers.length < 2;
+  champ("reunir").disabled = occupe;
+  const reunir = enReunion();
+  $("reunion-manquant").textContent = (reunir && manquant(fichiers)) || "";
+  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo, reunir });
   champ("proteger").disabled = occupe || raison !== null;
   champ("proteger").title = raison ?? "";
   $<HTMLFieldSetElement>("reglages").disabled = occupe;
@@ -216,6 +363,7 @@ async function tenter(action: () => Promise<void>): Promise<void> {
 }
 
 function selectionner(id: number | null, numero = 0): void {
+  if (id !== actif) vue.remettreZoom();
   actif = id;
   page = numero;
   afficher();
@@ -225,7 +373,8 @@ function selectionner(id: number | null, numero = 0): void {
 function recevoir(liste: Fichier[]): void {
   const connus = new Set(fichiers.map((f) => f.id));
   const nouveau = liste.find((f) => !connus.has(f.id));
-  fichiers = liste;
+  // Cette liste a pu partir du moteur avant le dernier changement de zones
+  fichiers = reprendreZones(liste, fichiers);
   if (nouveau) selectionner(nouveau.id);
   else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
   else afficher();
@@ -247,7 +396,10 @@ async function proteger(): Promise<void> {
   let pages = 0;
   const nom = (id: number) => fichiers.find((f) => f.id === id)?.nom ?? "";
   try {
-    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, (p) => {
+    // Jamais de résultat auquel il manquerait une zone tracée
+    await envois.attendre();
+    const reunir = enReunion();
+    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir ? fichiers.map((f) => f.id) : null, (p) => {
       switch (p.type) {
         case "debut":
           pages = p.pages;
@@ -268,10 +420,12 @@ async function proteger(): Promise<void> {
           break;
       }
     });
-    informer(resumer(bilan), bilan.echecs > 0);
+    informer(resumer(bilan, reunir), bilan.echecs > 0);
     $("ouvrir").hidden = bilan.reussis === 0;
   } catch (erreur) {
     informer(api.lireErreur(erreur), true);
+    // La liste affichée n'était pas celle du moteur : montrer la bonne
+    if (api.estListeChangee(erreur)) await tenter(async () => recevoir(await api.lister()));
   }
   occupe = false;
   afficher();
@@ -320,6 +474,10 @@ $("depot").addEventListener("click", (e) => {
   boiteOuverte = true;
   void tenter(async () => recevoir(await api.parcourir())).finally(() => (boiteOuverte = false));
 });
+$("reunir").addEventListener("change", () => {
+  resultats.clear();
+  afficher();
+});
 $("vider").addEventListener("click", () => tenter(async () => recevoir(await api.vider())));
 $("annuler").addEventListener("click", () => tenter(async () => {
   informer("Annulation…");
@@ -329,6 +487,14 @@ $("ouvrir").addEventListener("click", () => tenter(api.ouvrirDossier));
 $("a-propos").addEventListener("click", () => $<HTMLDialogElement>("infos").showModal());
 $("fermer").addEventListener("click", () => $<HTMLDialogElement>("infos").close());
 $("licences").addEventListener("click", () => tenter(api.voirLicences));
+$("zones-bloquees").querySelector("span")!.textContent = ZONES_BLOQUEES;
+$("repeter-pages").addEventListener("click", () => repeter("pages"));
+$("repeter-fichiers").addEventListener("click", () => repeter("fichiers"));
+$("effacer-zones").addEventListener("click", () => {
+  const id = actif;
+  if (id !== null) agirSurZones(() => api.effacerZones(id));
+});
+$("effacer-toutes").addEventListener("click", () => agirSurZones(() => api.effacerZones(null)));
 $("precedente").addEventListener("click", () => selectionner(actif, page - 1));
 $("suivante").addEventListener("click", () => selectionner(actif, page + 1));
 document.querySelectorAll<HTMLElement>("[data-choisir]").forEach((bouton) => {
@@ -347,11 +513,14 @@ document.querySelectorAll<HTMLElement>("[data-oublier]").forEach((bouton) => {
 });
 
 champ("date").value = dateDuJour();
-void api.surFichiers(recevoir);
+const annonces = new DernierSeulement<null, Fichier[]>(
+  api.lister, recevoir, (erreur) => informer(api.lireErreur(erreur), true),
+);
+void api.surFichiers(() => annonces.demander(null));
 void api.surSurvol((survol) => document.body.classList.toggle("survol", survol));
 void tenter(async () => {
-  const [apparence, presents] = await api.etatInitial();
-  afficherApparence(apparence);
-  recevoir(presents);
+  afficherApparence(await api.etatInitial());
+  // Un autre lancement a pu ajouter des fichiers entre-temps
+  annonces.demander(null);
 });
 afficher();

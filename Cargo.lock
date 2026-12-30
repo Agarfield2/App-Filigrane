@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "filigrane-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "filigrane-appli",
  "filigrane-core",
@@ -1186,11 +1186,14 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
+ "tauri-plugin-single-instance",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]
 name = "filigrane-appli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "filigrane-core",
  "image",
@@ -1201,7 +1204,7 @@ dependencies = [
 
 [[package]]
 name = "filigrane-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "clap",
  "filigrane-core",
@@ -1210,7 +1213,7 @@ dependencies = [
 
 [[package]]
 name = "filigrane-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "ab_glyph",
  "image",
@@ -1219,6 +1222,7 @@ dependencies = [
  "rand",
  "rand_chacha",
  "rayon",
+ "serde",
  "tempfile",
  "thiserror 2.0.27",
  "windows-sys 0.101.0",
@@ -3850,6 +3854,22 @@ dependencies = [
  "thiserror 2.0.27",
  "url",
  "windows",
+ "zbus",
+]
+
+[[package]]
+name = "tauri-plugin-single-instance"
+version = "2.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "726b6da0dd5bd1344f84f4108a622c07d01923baacb5c803a605189672c5352f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tauri",
+ "thiserror 2.0.27",
+ "tokio",
+ "tracing",
+ "windows-sys 0.61.2",
  "zbus",
 ]
 

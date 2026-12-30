@@ -25,6 +25,10 @@ pub enum Erreur {
     PhotoTropGrande,
     #[error("police illisible")]
     PoliceIllisible,
+    #[error("zones masquées impossibles avec ce style")]
+    MasquageImpossible,
+    #[error("fichier modifié depuis son ajout")]
+    FichierModifie,
     #[error("traitement annulé")]
     Annule,
     #[error("accès au fichier impossible : {0}")]

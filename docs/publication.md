@@ -8,6 +8,8 @@
    `installateur-windows`.
 3. L'essayer sur un Windows **sans outils de développement** : installation sans droits
    administrateur, un PDF, une photo, un PDF avec mot de passe, puis désinstallation.
+   Essayer aussi « Protéger avec Filigrane » (Maj + clic droit) sur deux fichiers, et
+   « Ouvrir avec ». La CI contrôle les clés du registre, pas ce que l'Explorateur affiche.
 4. Créer la Release avec l'installateur et `SHA256SUMS.txt`.
 
 ## Signature
@@ -37,6 +39,11 @@ charger. Elles ne sont pas documentées par Microsoft et peuvent changer : véri
 `netstat -ano`, sur une dizaine de lancements d'une minute, qu'aucun processus
 `msedgewebview2.exe` de Filigrane n'a de connexion extérieure. Un seul lancement ne suffit pas,
 la connexion est intermittente.
+
+Refaire ce contrôle en faisant planter WebView2 : ouvrir l'application avec
+`--remote-debugging-port=9333` dans la même variable, puis envoyer `Page.crash` et, à un autre
+lancement, `Browser.crash` par ce port. Sans le réglage de `src-tauri/src/fenetre.rs`, le processus
+`crashpad-handler` se connecte aussitôt à Microsoft pour envoyer un rapport.
 
 ## Mettre PDFium à jour
 
