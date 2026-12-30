@@ -21,6 +21,7 @@ export type Quoi = "sortie" | "logo" | "police";
 export const etatInitial = () => invoke<[Apparence, Fichier[]]>("etat_initial");
 export const parcourir = () => invoke<Fichier[]>("parcourir");
 export const retirer = (id: number) => invoke<Fichier[]>("retirer", { id });
+export const lister = () => invoke<Fichier[]>("lister");
 export const deplacer = (id: number, sens: "haut" | "bas") => invoke<Fichier[]>("deplacer", { id, sens });
 export const vider = () => invoke<Fichier[]>("vider");
 export const definirMotDePasse = (id: number, motDePasse: string) =>
@@ -42,12 +43,13 @@ export const voirLicences = () => invoke<void>("voir_licences");
 export const enregistrerApparence = (apparence: Apparence) =>
   invoke<void>("enregistrer_apparence", { apparence });
 
+/** `reunis` : fichiers affichés, dans l'ordre, pour un seul PDF ; `null` pour un PDF par fichier. */
 export function proteger(
-  reglages: Reglages, reunir: boolean, suivre: (p: Progression) => void,
+  reglages: Reglages, reunis: number[] | null, suivre: (p: Progression) => void,
 ): Promise<Bilan> {
   const canal = new Channel<Progression>();
   canal.onmessage = suivre;
-  return invoke<Bilan>("proteger", { reglages, reunir, canal });
+  return invoke<Bilan>("proteger", { reglages, reunis, canal });
 }
 
 export const surFichiers = (action: (f: Fichier[]) => void) =>
@@ -60,3 +62,6 @@ export function lireErreur(erreur: unknown): string {
   const message = erreur as Partial<Message> | null;
   return typeof message?.texte === "string" ? message.texte : "Une erreur inattendue est survenue.";
 }
+
+export const estListeChangee = (erreur: unknown) =>
+  (erreur as Partial<Message> | null)?.code === "liste";

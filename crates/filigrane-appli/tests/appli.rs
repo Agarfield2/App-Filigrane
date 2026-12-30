@@ -227,7 +227,7 @@ fn protege_les_fichiers_et_rend_compte() {
     let ids: Vec<_> = s.ajouter(&chemins).iter().map(|f| f.id).collect();
     let mut suivi = Vec::new();
     let bilan = s
-        .proteger(&reglages(), false, &mut |p| {
+        .proteger(&reglages(), None, &mut |p| {
             suivi.push(serde_json::to_value(p).unwrap())
         })
         .unwrap();
@@ -251,7 +251,7 @@ fn protege_les_fichiers_et_rend_compte() {
     let sortie = d.path().join("sortie");
     std::fs::create_dir(&sortie).unwrap();
     s.choisir(Choix::Sortie, Some(sortie.clone()));
-    let bilan = s.proteger(&interne(), false, &mut |_| {}).unwrap();
+    let bilan = s.proteger(&interne(), None, &mut |_| {}).unwrap();
     assert_eq!((bilan.reussis, bilan.echecs, bilan.ignores), (1, 1, 1));
     assert!(sortie.join("a_filigrane.pdf").is_file());
 }
@@ -261,21 +261,15 @@ fn un_seul_lot_a_la_fois_et_annulable() {
     let (d, chemins) = dossier(&[("long.pdf", "a.pdf")]);
     let s = Session::nouvelle(moteur());
     assert_eq!(
-        s.proteger(&reglages(), false, &mut |_| {})
-            .unwrap_err()
-            .code,
+        s.proteger(&reglages(), None, &mut |_| {}).unwrap_err().code,
         "vide"
     );
     s.ajouter(&chemins);
     let mut refus = None;
     let bilan = s
-        .proteger(&reglages(), false, &mut |_| {
+        .proteger(&reglages(), None, &mut |_| {
             if refus.is_none() {
-                refus = Some(
-                    s.proteger(&reglages(), false, &mut |_| {})
-                        .unwrap_err()
-                        .code,
-                );
+                refus = Some(s.proteger(&reglages(), None, &mut |_| {}).unwrap_err().code);
                 s.annuler();
             }
         })
@@ -288,7 +282,7 @@ fn un_seul_lot_a_la_fois_et_annulable() {
     let (_d, chemins) = dossier(&[("a4.pdf", "a.pdf")]);
     s.ajouter(&chemins);
     assert_eq!(
-        s.proteger(&reglages(), false, &mut |_| {}).unwrap().reussis,
+        s.proteger(&reglages(), None, &mut |_| {}).unwrap().reussis,
         1
     );
 }
@@ -345,7 +339,7 @@ fn une_fenetre_rechargee_oublie_les_chemins_choisis() {
     assert_eq!(session.lister().len(), 1);
     assert_eq!(
         session
-            .proteger(&reglages(), false, &mut |_| {})
+            .proteger(&reglages(), None, &mut |_| {})
             .unwrap()
             .reussis,
         1

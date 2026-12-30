@@ -115,6 +115,11 @@ pub async fn definir_mot_de_passe(
 }
 
 #[tauri::command]
+pub fn lister(etat: State<Application>) -> Reponse<Vec<FichierVu>> {
+    Ok(etat.session()?.lister())
+}
+
+#[tauri::command]
 pub fn deplacer(etat: State<Application>, id: u32, sens: Sens) -> Reponse<Vec<FichierVu>> {
     etat.session()?.deplacer(id, sens)
 }
@@ -208,11 +213,11 @@ pub async fn apercu(
 pub async fn proteger(
     app: AppHandle,
     reglages: Reglages,
-    reunir: bool,
+    reunis: Option<Vec<u32>>,
     canal: Channel<Progression>,
 ) -> Reponse<BilanVu> {
     en_fond(app, move |session| {
-        session.proteger(&reglages, reunir, &mut |p| {
+        session.proteger(&reglages, reunis.as_deref(), &mut |p| {
             // Sans fenêtre pour l'afficher, la progression est simplement perdue
             let _ = canal.send(p);
         })

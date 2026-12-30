@@ -91,8 +91,13 @@ fn deplace_dans_la_liste() {
 #[test]
 fn reunit_dans_l_ordre_affiche() {
     let (d, _, s, ids) = session(&[("exif.jpg", "a.jpg"), ("melange.pdf", "b.pdf")]);
-    s.deplacer(ids[0], Sens::Bas).unwrap();
-    let bilan = s.proteger(&reglages(), true, &mut |_| {}).unwrap();
+    let ids: Vec<u32> = s
+        .deplacer(ids[0], Sens::Bas)
+        .unwrap()
+        .iter()
+        .map(|f| f.id)
+        .collect();
+    let bilan = s.proteger(&reglages(), Some(&ids), &mut |_| {}).unwrap();
     assert_eq!((bilan.reussis, bilan.echecs, bilan.annule), (2, 0, false));
     assert_eq!(bilan.reuni.as_deref(), Some("dossier_filigrane.pdf"));
     assert_eq!(resultats(d.path()), ["dossier_filigrane.pdf"]);
@@ -112,7 +117,7 @@ fn un_echec_ne_cree_aucun_pdf() {
     std::fs::remove_file(&chemins[1]).unwrap();
     let mut echecs = Vec::new();
     let bilan = s
-        .proteger(&reglages(), true, &mut |p| {
+        .proteger(&reglages(), Some(&ids), &mut |p| {
             if let Progression::Echec { id, message } = p {
                 echecs.push((id, message.code));
             }
@@ -125,25 +130,25 @@ fn un_echec_ne_cree_aucun_pdf() {
 
 #[test]
 fn un_seul_fichier_garde_son_nom() {
-    let (d, _, s, _) = session(&[("a4.pdf", "a.pdf")]);
-    let bilan = s.proteger(&reglages(), true, &mut |_| {}).unwrap();
+    let (d, _, s, ids) = session(&[("a4.pdf", "a.pdf")]);
+    let bilan = s.proteger(&reglages(), Some(&ids), &mut |_| {}).unwrap();
     assert_eq!((bilan.reussis, bilan.reuni), (1, None));
     assert_eq!(resultats(d.path()), ["a_filigrane.pdf"]);
 }
 
 #[test]
 fn autre_pdf_ignore_la_reunion() {
-    let (d, _, s, _) = session(&[("a4.pdf", "a.pdf"), ("a4.pdf", "b.pdf")]);
-    let bilan = s.proteger(&interne(), true, &mut |_| {}).unwrap();
+    let (d, _, s, ids) = session(&[("a4.pdf", "a.pdf"), ("a4.pdf", "b.pdf")]);
+    let bilan = s.proteger(&interne(), Some(&ids), &mut |_| {}).unwrap();
     assert_eq!((bilan.reussis, bilan.reuni), (2, None));
     assert_eq!(resultats(d.path()), ["a_filigrane.pdf", "b_filigrane.pdf"]);
 }
 
 #[test]
 fn annuler_une_reunion() {
-    let (d, _, s, _) = session(&[("a4.pdf", "a.pdf"), ("long.pdf", "b.pdf")]);
+    let (d, _, s, ids) = session(&[("a4.pdf", "a.pdf"), ("long.pdf", "b.pdf")]);
     let bilan = s
-        .proteger(&reglages(), true, &mut |p| {
+        .proteger(&reglages(), Some(&ids), &mut |p| {
             if let Progression::Page { .. } = p {
                 s.annuler();
             }
@@ -152,4 +157,23 @@ fn annuler_une_reunion() {
     assert!(bilan.annule);
     assert_eq!((bilan.reussis, bilan.reuni), (0, None));
     assert!(resultats(d.path()).is_empty());
+}
+
+/// Un dossier encore en cours d'ajout ne doit pas donner un PDF partiel.
+#[test]
+fn refuse_une_liste_differente_de_l_ecran() {
+    let copies = [
+        ("a4.pdf", "a.pdf"),
+        ("a4.pdf", "b.pdf"),
+        ("a4.pdf", "c.pdf"),
+    ];
+    let (d, _, s, ids) = session(&copies);
+    let [a, b, c] = ids[..] else { panic!() };
+    for affichee in [vec![a, b], vec![b, a, c], vec![a, b, c, 99], vec![]] {
+        let refus = s.proteger(&reglages(), Some(&affichee), &mut |p| panic!("{p:?}"));
+        assert_eq!(refus.unwrap_err().code, "liste", "{affichee:?}");
+    }
+    assert!(resultats(d.path()).is_empty());
+    let bilan = s.proteger(&reglages(), Some(&ids), &mut |_| {}).unwrap();
+    assert_eq!(bilan.reussis, 3);
 }

@@ -182,7 +182,7 @@ fn autre_pdf_est_refuse_si_une_photo_a_des_zones() {
     let (d, _, s, ids) = session(&[("exif.jpg", "a.jpg"), ("a4.pdf", "b.pdf")]);
     s.definir_zones(ids[0], 0, &[A]).unwrap();
     let erreur = s
-        .proteger(&interne(), false, &mut |p| panic!("{p:?}"))
+        .proteger(&interne(), None, &mut |p| panic!("{p:?}"))
         .err()
         .unwrap();
     assert_eq!(erreur.code, "masquage");
@@ -195,7 +195,7 @@ fn le_resultat_porte_les_zones_de_la_session() {
     s.definir_zones(ids[0], 0, &[A]).unwrap();
     let mut r = reglages();
     r.apparence.opacite = Some(0.01);
-    assert_eq!(s.proteger(&r, false, &mut |_| {}).unwrap().reussis, 1);
+    assert_eq!(s.proteger(&r, None, &mut |_| {}).unwrap().reussis, 1);
     let image = Document::ouvrir(moteur(), &d.path().join("a_filigrane.pdf"), None)
         .unwrap()
         .rendre_page(0, 72)
@@ -216,7 +216,7 @@ fn un_fichier_modifie_apres_ajout_est_refuse() {
     std::fs::copy(donnee("pivote.pdf"), &chemins[0]).unwrap();
     let mut codes = Vec::new();
     let bilan = s
-        .proteger(&reglages(), false, &mut |p| {
+        .proteger(&reglages(), None, &mut |p| {
             if let Progression::Echec { id, message } = p {
                 codes.push((id, message.code));
             }

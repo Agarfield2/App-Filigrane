@@ -146,7 +146,9 @@ function agirSurZones(action: () => Promise<Fichier[]>): void {
   afficher();
   envois.ajouter(async () => {
     try {
-      fichiers = reprendreZones(fichiers, await action());
+      const recus = await action();
+      // Après l'attente : un fichier a pu être ajouté entre-temps
+      fichiers = reprendreZones(fichiers, recus);
     } catch (erreur) {
       informer(api.lireErreur(erreur), true);
       throw erreur;
@@ -397,7 +399,7 @@ async function proteger(): Promise<void> {
     // Jamais de résultat auquel il manquerait une zone tracée
     await envois.attendre();
     const reunir = enReunion();
-    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir, (p) => {
+    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir ? fichiers.map((f) => f.id) : null, (p) => {
       switch (p.type) {
         case "debut":
           pages = p.pages;
@@ -422,6 +424,8 @@ async function proteger(): Promise<void> {
     $("ouvrir").hidden = bilan.reussis === 0;
   } catch (erreur) {
     informer(api.lireErreur(erreur), true);
+    // La liste affichée n'était pas celle du moteur : montrer la bonne
+    if (api.estListeChangee(erreur)) await tenter(async () => recevoir(await api.lister()));
   }
   occupe = false;
   afficher();

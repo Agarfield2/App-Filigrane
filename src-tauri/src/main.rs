@@ -43,6 +43,7 @@ fn main() {
             commandes::parcourir,
             commandes::retirer,
             commandes::vider,
+            commandes::lister,
             commandes::deplacer,
             commandes::definir_mot_de_passe,
             commandes::definir_zones,

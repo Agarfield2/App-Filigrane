@@ -433,12 +433,12 @@ impl Session {
         Ok(octets)
     }
 
-    /// `en_un_seul` : un PDF pour tous les fichiers, dans l'ordre de la liste. Sans effet
-    /// en « Autre PDF » ou avec un seul fichier.
+    /// `reunis` : un seul PDF pour ces fichiers, dans cet ordre. Ce doit être la liste
+    /// entière. Sans effet en « Autre PDF » ou avec un seul fichier.
     pub fn proteger(
         &self,
         reglages: &Reglages,
-        en_un_seul: bool,
+        reunis: Option<&[u32]>,
         signaler: &mut dyn FnMut(Progression),
     ) -> Result<BilanVu, Message> {
         if self.occupe.swap(true, Ordering::AcqRel) {
@@ -453,6 +453,15 @@ impl Session {
         let (ids, taches, total, sortie, logo, police) = {
             let d = self.donnees();
             let interne = reglages.apparence.usage == Usage::Interne;
+            // Un ajout peut être en cours : le PDF ne doit contenir que ce qui est à l'écran
+            if let Some(affiches) = reunis.filter(|_| !interne) {
+                if !d.fichiers.iter().map(|f| &f.vu.id).eq(affiches) {
+                    return Err(Message::nouveau(
+                        "liste",
+                        "Aucun PDF créé : la liste vient de changer. Vérifie-la, puis recommence.",
+                    ));
+                }
+            }
             // Avant d'écarter les photos : leurs zones non plus ne doivent pas se perdre
             if interne && d.fichiers.iter().any(|f| !f.vu.zones.is_empty()) {
                 return Err(Erreur::MasquageImpossible.into());
@@ -505,7 +514,7 @@ impl Session {
                 },
             });
         };
-        if en_un_seul && reglages.apparence.usage == Usage::Identite && taches.len() > 1 {
+        if reunis.is_some() && reglages.apparence.usage == Usage::Identite && taches.len() > 1 {
             let reunion = reunir(
                 self.moteur,
                 &taches,
