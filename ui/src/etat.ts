@@ -205,6 +205,46 @@ export class Envois {
   }
 }
 
+/** Envoie les pages gardées de chaque fichier. Seul le dernier choix d'un fichier compte. */
+export class ChoixPages {
+  private readonly derniers = new Map<number, symbol>();
+
+  constructor(
+    private readonly moteur: {
+      definir(id: number, pages: number[]): Promise<unknown>;
+      lister(): Promise<Fichier[]>;
+    },
+    private readonly ecran: {
+      affiche(id: number): boolean;
+      /** Le dernier choix est refusé. `gardees` : celui du moteur, `undefined` s'il ne répond pas. */
+      retablir(id: number, gardees: number[] | null | undefined): void;
+    },
+  ) {}
+
+  /** Note le choix comme le plus récent et rend son envoi, à lancer plus tard. */
+  preparer(id: number, pages: number[]): () => Promise<void> {
+    const envoi = Symbol();
+    this.derniers.set(id, envoi);
+    return async () => {
+      try {
+        await this.moteur.definir(id, pages);
+      } catch (erreur) {
+        const liste = await this.moteur.lister().catch(() => null);
+        const connu = liste?.find((f) => f.id === id);
+        // Fichier retiré entre-temps : plus rien à signaler
+        if ((liste && !connu) || !this.ecran.affiche(id)) return;
+        // Après l'attente : un choix plus récent a pu être fait
+        if (this.derniers.get(id) === envoi) this.ecran.retablir(id, connu?.gardees);
+        throw erreur;
+      }
+    };
+  }
+
+  oublier(id: number): void {
+    this.derniers.delete(id);
+  }
+}
+
 /** Un seul calcul à la fois ; seule la dernière demande est affichée. */
 export class DernierSeulement<D, R> {
   private numero = 0;

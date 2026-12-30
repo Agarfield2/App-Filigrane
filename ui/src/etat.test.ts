@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
 import {
-  type Fichier, DernierSeulement, Envois, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  type Fichier, ChoixPages, DernierSeulement, Envois, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
   nombreOuRien, nombreZones, prochainZoom, reprendrePages, reprendreZones, resumer, reunionActive, situer, tracer,
 } from "./etat";
 import page from "../index.html?raw";
@@ -241,5 +241,55 @@ describe("pages à garder", () => {
   test("une liste en retard ne remet pas un choix annulé", () => {
     const recue = reprendrePages([fichier({ pages: 3, gardees: [1] })], [fichier({ pages: 3 })]);
     expect(recue[0]!.gardees).toBeNull();
+  });
+});
+
+describe("envoi des pages gardées", () => {
+  const panne = () => Promise.reject(new Error("panne"));
+  /** `definir` répond à chaque appel dans l'ordre ; `retablis` note ce que l'écran doit reprendre. */
+  const essayer = (definir: (() => Promise<unknown>)[], lister: () => Promise<Fichier[]>, affiche = true) => {
+    const retablis: unknown[] = [];
+    const choix = new ChoixPages(
+      { definir: () => definir.shift()!(), lister },
+      { affiche: () => affiche, retablir: (id, gardees) => retablis.push([id, gardees]) });
+    return { choix, retablis };
+  };
+  const moteur = async () => [fichier({ pages: 3, gardees: [1] })];
+
+  test("un choix accepté ne change rien à l'écran", async () => {
+    const { choix, retablis } = essayer([async () => {}], moteur);
+    await choix.preparer(1, [0])();
+    expect(retablis).toEqual([]);
+  });
+  test("un refus rend le choix du moteur et reste signalé", async () => {
+    const { choix, retablis } = essayer([panne], moteur);
+    await expect(choix.preparer(1, [0])()).rejects.toThrow("panne");
+    expect(retablis).toEqual([[1, [1]]]);
+  });
+  test("sans réponse du moteur, le choix est inconnu", async () => {
+    const { choix, retablis } = essayer([panne], panne);
+    await expect(choix.preparer(1, [0])()).rejects.toThrow("panne");
+    expect(retablis).toEqual([[1, undefined]]);
+  });
+  test("un choix plus récent l'emporte, même fait pendant la relecture", async () => {
+    for (const lister of [moteur, panne]) {
+      const { choix, retablis } = essayer([panne, async () => {}], async () => {
+        suivant = choix.preparer(1, [2]);
+        return lister();
+      });
+      let suivant = async () => {};
+      await expect(choix.preparer(1, [0])()).rejects.toThrow("panne");
+      await suivant();
+      expect(retablis).toEqual([]);
+    }
+  });
+  test("un fichier retiré entre-temps ne signale rien", async () => {
+    // Le moteur ne le connaît plus, mais l'écran l'affiche encore
+    const parti = essayer([panne], async () => []);
+    await expect(parti.choix.preparer(1, [0])()).resolves.toBeUndefined();
+    // L'écran l'a déjà oublié et le moteur ne répond pas
+    const oublie = essayer([panne], panne, false);
+    await expect(oublie.choix.preparer(1, [0])()).resolves.toBeUndefined();
+    expect([...parti.retablis, ...oublie.retablis]).toEqual([]);
   });
 });

@@ -46,6 +46,7 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
 
   /** Page à griser, `null` si la page choisie est gardée. */
   let cleRetiree: string | null = null;
+  let description = "";
 
   let enMasquage = false;
   let liste: Zone[] = [];
@@ -78,6 +79,7 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
     const grisee = visible !== null && visible === cleRetiree;
     feuille.classList.toggle("retiree", grisee);
     $("page-retiree").hidden = !grisee;
+    image.alt = grisee ? `${description}, page retirée` : description;
     valeur.textContent = `${Math.round(zoom * 100)} %`;
     valeur.disabled = visible === null || zoom === 1;
     moins.disabled = visible === null || zoom === PALIERS[0];
@@ -262,7 +264,8 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
       if (visible !== cle) message.textContent = texte;
     },
     decrire(texte) {
-      image.alt = texte;
+      description = texte;
+      afficher();
     },
     zones(nouvelles, cle, permis) {
       // Page changée ou traitement lancé pendant un tracé : il n'a plus de sens

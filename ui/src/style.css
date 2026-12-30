@@ -130,7 +130,9 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 #pages-gardees { width: 130px; flex: none; }
 #pages-gardees[aria-invalid="true"] { border-color: var(--rouge); }
 #pages-compte { color: var(--faible); white-space: nowrap; }
-#pages-compte:empty, #pages-erreur:empty { display: none; }
+#pages-compte:empty { display: none; }
+/* Vide, l'erreur ne prend pas de place mais reste connue du lecteur d'écran, qui annoncera la suite */
+#pages-erreur:empty { position: absolute; }
 /* Deux petites lignes tiennent dans la hauteur du champ : la page ne bouge pas pendant la frappe */
 #pages-erreur { color: var(--rouge); font-size: 12px; line-height: 1.25; }
 #zones { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 0 8px; padding-top: 4px; }

@@ -1,7 +1,7 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  type Zone, ChoixPages, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
   nombreOuRien, manquant, nombreZones, reprendrePages, reprendreZones, resumer, reunionActive,
 } from "./etat";
 import { creerVue } from "./vue";
@@ -185,10 +185,17 @@ function afficherZones(usage: Usage): void {
 
 // ---------- Pages gardées ----------
 
-/** Saisies invalides, par fichier. Elles bloquent « Protéger ». */
+/** Saisies à corriger, par fichier : invalides, ou perdues par le moteur. Elles bloquent « Protéger ». */
 const brouillons = new Map<number, string>();
-/** Dernier choix envoyé pour chaque fichier : un échec plus ancien ne le remplace pas. */
-const derniersChoix = new Map<number, symbol>();
+const choixPages = new ChoixPages({ definir: api.definirPages, lister: api.lister }, {
+  affiche: (id) => fichiers.some((f) => f.id === id),
+  retablir(id, gardees) {
+    if (gardees !== undefined) return noterPages(id, gardees);
+    // Le moteur a peut-être un autre choix : bloquer jusqu'à ce qu'il en accepte un
+    const fichier = fichiers.find((f) => f.id === id);
+    if (fichier && !brouillons.has(id)) brouillons.set(id, ecrirePages(fichier.gardees, fichier.pages));
+  },
+});
 /** Page pour laquelle le champ a été écrit. */
 let cleChamp: string | null = null;
 
@@ -202,19 +209,15 @@ function noterPages(id: number, gardees: number[] | null): void {
 
 /** Affiche le choix tout de suite, puis le confie au moteur. */
 function changerPages({ id, pages: total }: Fichier, pages: number[]): void {
-  const envoi = Symbol();
-  derniersChoix.set(id, envoi);
+  const envoyer = choixPages.preparer(id, pages);
   brouillons.delete(id);
   noterPages(id, pages.length === total ? null : pages);
   resultats.clear();
   envois.ajouter(async () => {
     try {
-      await api.definirPages(id, pages);
+      await envoyer();
     } catch (erreur) {
       informer(api.lireErreur(erreur), true);
-      const connu = (await api.lister()).find((f) => f.id === id);
-      // Après l'attente : un choix plus récent a pu être fait
-      if (connu && derniersChoix.get(id) === envoi) noterPages(id, connu.gardees);
       afficher();
       throw erreur;
     }
@@ -484,7 +487,7 @@ function recevoir(liste: Fichier[]): void {
   for (const id of connus) {
     if (restants.has(id)) continue;
     brouillons.delete(id);
-    derniersChoix.delete(id);
+    choixPages.oublier(id);
   }
   if (nouveau) selectionner(nouveau.id);
   else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
