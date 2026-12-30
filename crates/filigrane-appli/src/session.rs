@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use filigrane_core::{
     apercu_garde, est_photo, fichiers_du_dossier, traiter_lot, Document, Erreur, Evenement, Moteur,
-    PageGardee, Tache,
+    PageGardee, Tache, Zones,
 };
 use image::codecs::jpeg::JpegEncoder;
 use serde::Serialize;
@@ -84,6 +84,8 @@ impl Fichier {
             source: self.source.clone(),
             mot_de_passe: self.mot_de_passe.clone(),
             graine: self.graine,
+            zones: Zones::new(),
+            empreinte: None,
         }
     }
 }

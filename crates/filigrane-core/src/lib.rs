@@ -12,6 +12,7 @@ mod police;
 mod rendu_etat;
 mod rendu_simple;
 mod service;
+mod zones;
 
 pub use document::{Document, Moteur, PageImage};
 pub use ecriture::{assembler_pdf, enregistrer, PageJpeg};
@@ -25,3 +26,4 @@ pub use police::{normaliser_texte, Police};
 pub use rendu_etat::filigraner;
 pub use rendu_simple::filigraner_pdf;
 pub use service::{apercu, apercu_garde, traiter_lot, Bilan, Evenement, PageGardee, Tache};
+pub use zones::{masquer, Zone, Zones};

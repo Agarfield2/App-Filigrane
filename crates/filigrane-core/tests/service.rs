@@ -13,6 +13,8 @@ fn tache(source: &Path) -> Tache {
         source: source.into(),
         mot_de_passe: None,
         graine: 7,
+        zones: Zones::new(),
+        empreinte: None,
     }
 }
 

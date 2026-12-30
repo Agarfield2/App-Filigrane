@@ -54,6 +54,14 @@ impl From<&Erreur> for Message {
                 "reglage",
                 "Cette police est illisible. Choisis-en une autre.",
             ),
+            Erreur::MasquageImpossible => (
+                "masquage",
+                "Les zones masquées demandent le choix « Pièce d'identité, justificatif ».",
+            ),
+            Erreur::FichierModifie => (
+                "masquage",
+                "Ce fichier a changé depuis son ajout. Retire-le, ajoute-le de nouveau, puis replace les zones.",
+            ),
             Erreur::Annule => ("annule", "Traitement annulé."),
             Erreur::Io(e) => match e.kind() {
                 ErrorKind::NotFound => (

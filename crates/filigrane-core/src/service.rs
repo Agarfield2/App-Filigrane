@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -10,8 +11,9 @@ use image::RgbImage;
 use rayon::prelude::*;
 
 use crate::{
-    assembler_pdf, enregistrer, filigraner, filigraner_pdf, normaliser_texte, Document, Erreur,
-    Moteur, Motif, OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style,
+    assembler_pdf, enregistrer, filigraner, filigraner_pdf, masquer, normaliser_texte, Document,
+    Erreur, Moteur, Motif, OptionsEtat, PageImage, PageJpeg, ParametresRendu, Police, Style, Zone,
+    Zones,
 };
 
 /// Pages en mémoire et calculées en même temps.
@@ -23,6 +25,11 @@ pub struct Tache {
     pub mot_de_passe: Option<String>,
     /// La même graine donne le même dessin dans l'aperçu et le résultat.
     pub graine: u64,
+    /// Parties à noircir. Refusées en style simple, qui garderait le texte dessous.
+    pub zones: Zones,
+    /// Empreinte du contenu sur lequel les zones ont été placées. Un fichier à zones
+    /// qui ne la vérifie plus est refusé.
+    pub empreinte: Option<u64>,
 }
 
 impl Tache {
@@ -37,6 +44,28 @@ impl Tache {
             source,
             mot_de_passe: None,
             graine,
+            zones: Zones::new(),
+            empreinte: Some(graine),
+        }
+    }
+
+    fn zones_de(&self, page: u32) -> &[Zone] {
+        self.zones.get(&page).map_or(&[], Vec::as_slice)
+    }
+
+    fn a_des_zones(&self) -> bool {
+        self.zones.values().any(|z| !z.is_empty())
+    }
+
+    /// Des zones placées sur un autre contenu pourraient tomber à côté.
+    fn verifier_contenu(&self) -> Result<(), Erreur> {
+        match self.empreinte {
+            Some(attendue)
+                if self.a_des_zones() && empreinte(&std::fs::read(&self.source)?) != attendue =>
+            {
+                Err(Erreur::FichierModifie)
+            }
+            _ => Ok(()),
         }
     }
 }
@@ -76,6 +105,7 @@ pub fn traiter_lot(
     signaler: &mut dyn FnMut(Evenement),
 ) -> Result<Bilan, Erreur> {
     let police = preparer(style)?;
+    refuser_zones(style, taches)?;
     let fils = rayon::ThreadPoolBuilder::new()
         .num_threads(PAGES_PARALLELES as usize)
         .build()
@@ -189,6 +219,7 @@ pub fn apercu_garde(
     gardee: &mut Option<Arc<PageGardee>>,
 ) -> Result<RgbImage, Erreur> {
     let police = preparer(style)?;
+    refuser_zones(style, std::slice::from_ref(tache))?;
     match style {
         Style::Etat(opt) => {
             let cle = ClePage::lire(tache, page, dpi)?;
@@ -201,8 +232,14 @@ pub fn apercu_garde(
                     Arc::new(PageGardee { cle, image })
                 }
             };
+            // La page gardée reste nue : ses zones peuvent encore changer
+            let mut image = Cow::Borrowed(&gardee.insert(lue).image);
+            let zones = tache.zones_de(page);
+            if !zones.is_empty() {
+                masquer(image.to_mut(), zones);
+            }
             filigraner(
-                &gardee.insert(lue).image,
+                &image,
                 opt,
                 &ParametresRendu::tirer(tache.graine, page),
                 &police,
@@ -224,6 +261,15 @@ pub fn apercu_garde(
                 .rendre_page(page, dpi)?
                 .image)
         }
+    }
+}
+
+fn refuser_zones(style: &Style, taches: &[Tache]) -> Result<(), Erreur> {
+    match style {
+        Style::Simple(_) if taches.iter().any(Tache::a_des_zones) => {
+            Err(Erreur::MasquageImpossible)
+        }
+        _ => Ok(()),
     }
 }
 
@@ -255,6 +301,7 @@ fn aplatir(
     index: usize,
     signaler: &mut dyn FnMut(Evenement),
 ) -> Result<Vec<u8>, Erreur> {
+    tache.verifier_contenu()?;
     let doc = Document::ouvrir(moteur, &tache.source, tache.mot_de_passe.as_deref())?;
     let total = doc.nombre_pages();
     signaler(Evenement::Debut {
@@ -269,7 +316,10 @@ fn aplatir(
             if annuler.load(Ordering::Relaxed) {
                 return Err(Erreur::Annule);
             }
-            groupe.push((page, doc.rendre_page(page, opt.dpi)?));
+            let mut lue = doc.rendre_page(page, opt.dpi)?;
+            // Avant tout le reste : rien de ce qui est masqué ne va plus loin
+            masquer(&mut lue.image, tache.zones_de(page));
+            groupe.push((page, lue));
         }
         let calculees: Result<Vec<_>, _> = fils.install(|| {
             groupe

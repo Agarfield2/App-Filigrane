@@ -32,6 +32,8 @@ fn traiter_fichier(
         source: source.into(),
         mot_de_passe: mdp.map(Into::into),
         graine: 0,
+        zones: Zones::new(),
+        empreinte: None,
     };
     let non = AtomicBool::new(false);
     traiter_lot(
@@ -243,6 +245,8 @@ fn refuse_photos_et_logos_illisibles() {
         source: donnee(nom),
         mot_de_passe: None,
         graine: 0,
+        zones: Zones::new(),
+        empreinte: None,
     };
     let echec =
         |tache: Tache, opt| apercu(moteur(), &tache, 0, &Style::Simple(opt), 72).unwrap_err();
@@ -267,6 +271,8 @@ fn l_apercu_est_identique_au_resultat() {
         source: donnee("complet.pdf"),
         mot_de_passe: None,
         graine: 0,
+        zones: Zones::new(),
+        empreinte: None,
     };
     let vu = apercu(moteur(), &t, 0, &Style::Simple(texte("COPIE")), 72).unwrap();
     let resultat = rendre(&traiter("complet.pdf", None, texte("COPIE")).1);
