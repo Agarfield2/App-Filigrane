@@ -509,7 +509,7 @@ unsafe fn copier(moteur: &Moteur, doc: FPDF_DOCUMENT) -> Result<Vec<u8>, Erreur>
     Ok(tampon.octets)
 }
 
-fn sans_protection(
+pub(crate) fn sans_protection(
     moteur: &Moteur,
     octets: &[u8],
     mot_de_passe: Option<&str>,

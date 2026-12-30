@@ -27,6 +27,10 @@ pub enum Erreur {
     PoliceIllisible,
     #[error("zones masquées impossibles avec ce style")]
     MasquageImpossible,
+    #[error("choix de pages invalide")]
+    PagesInvalides,
+    #[error("pages impossibles à séparer")]
+    PagesImpossibles,
     #[error("fichier modifié depuis son ajout")]
     FichierModifie,
     #[error("traitement annulé")]

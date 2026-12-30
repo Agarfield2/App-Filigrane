@@ -1,0 +1,534 @@
+mod commun;
+
+use commun::{donnee, moteur};
+use filigrane_core::*;
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Dictionary, Document as Pdf, Object, ObjectId, Stream};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Piege {
+    Aucun,
+    Lien,
+    Champ,
+    Signets,
+    Calques,
+    ImageImbriquee,
+    /// Ressources atteintes par un motif, un masque, une apparence ou un cycle.
+    Cachettes,
+    /// Police dont un glyphe affiche une image.
+    Glyphes,
+    /// Champ rempli, mais sans apparence enregistrée.
+    SansApparence,
+    /// Champ dont le lecteur doit recalculer l'apparence, qui n'est plus à jour.
+    ApparencePerimee,
+}
+
+const ACCEPTES: [Piege; 6] = [
+    Piege::Aucun,
+    Piege::Lien,
+    Piege::Champ,
+    Piege::Signets,
+    Piege::ImageImbriquee,
+    Piege::Cachettes,
+];
+
+fn flux(dict: Dictionary, contenu: impl Into<Vec<u8>>) -> Stream {
+    Stream::new(dict, contenu.into())
+}
+
+/// Image grise de 8 × 8, dont les octets commencent par la marque.
+fn image(marque: &str) -> Stream {
+    let mut octets = marque.as_bytes().to_vec();
+    octets.extend((octets.len()..64).map(|i| i as u8 * 3));
+    let dict = dictionary! {
+        "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+        "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+    };
+    flux(dict, octets)
+}
+
+fn formulaire(ressources: Option<ObjectId>, contenu: &str) -> Stream {
+    let mut dict = dictionary! {
+        "Type" => "XObject", "Subtype" => "Form",
+        "BBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+    };
+    if let Some(r) = ressources {
+        dict.set("Resources", r);
+    }
+    flux(dict, contenu)
+}
+
+/// PDF de trois pages qui partagent un seul dictionnaire de ressources.
+fn document(piege: Piege) -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let racine = doc.new_object_id();
+    let ressources = doc.new_object_id();
+    let pages: Vec<_> = (0..3).map(|_| doc.new_object_id()).collect();
+
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+        "Encoding" => "WinAnsiEncoding",
+    });
+    let mut polices = dictionary! { "F1" => police };
+    let mut objets = Dictionary::new();
+    for n in 1..=3 {
+        let im = doc.add_object(image(&format!("IMAGE-{n}")));
+        objets.set(format!("Im{n}"), im);
+    }
+    let mut dessin = "q 200 0 0 200 100 300 cm /Im1 Do Q".to_owned();
+    let mut commun = dictionary! {};
+    let mut annotations: Vec<Vec<Object>> = vec![vec![]; 3];
+    let mut catalogue = dictionary! { "Type" => "Catalog", "Pages" => racine };
+
+    match piege {
+        Piege::Aucun => {}
+        Piege::Lien => {
+            let rect = |y: i64| vec![50.into(), y.into(), 200.into(), (y + 20).into()];
+            let interne = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Link", "Rect" => rect(100),
+                "Dest" => vec![pages[2].into(), "Fit".into()],
+            });
+            let web = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Link", "Rect" => rect(150), "P" => pages[0],
+                "A" => dictionary! {
+                    "S" => "URI", "URI" => Object::string_literal("https://example.org"),
+                    "Next" => dictionary! {
+                        "S" => "GoTo", "D" => vec![pages[2].into(), "Fit".into()],
+                    },
+                },
+            });
+            annotations[0] = vec![interne.into(), web.into()];
+        }
+        Piege::Champ => {
+            let parent = doc.new_object_id();
+            let mut widgets = vec![];
+            for n in [1, 3] {
+                let apparence = doc.add_object(formulaire(
+                    Some(ressources),
+                    &format!("0.8 g 0 0 200 30 re f 0 g BT /F1 12 Tf 5 8 Td (CHAMP-{n}) Tj ET"),
+                ));
+                let widget = doc.add_object(dictionary! {
+                    "Type" => "Annot", "Subtype" => "Widget", "F" => 4, "Parent" => parent,
+                    "Rect" => vec![100.into(), 600.into(), 300.into(), 800.into()],
+                    "P" => pages[n - 1], "V" => Object::string_literal(format!("CHAMP-{n}")),
+                    "AP" => dictionary! { "N" => apparence },
+                });
+                annotations[n - 1].push(widget.into());
+                widgets.push(widget.into());
+            }
+            doc.objects.insert(
+                parent,
+                Object::Dictionary(dictionary! {
+                    "FT" => "Tx", "T" => Object::string_literal("nom"), "Kids" => widgets,
+                    "V" => Object::string_literal("CHAMP-3"),
+                    "DA" => Object::string_literal("/F1 12 Tf 0 g"),
+                }),
+            );
+            catalogue.set(
+                "AcroForm",
+                dictionary! {
+                    "Fields" => vec![parent.into()],
+                    "DR" => dictionary! { "Font" => dictionary! { "F1" => police } },
+                },
+            );
+        }
+        Piege::Signets => {
+            let signets = doc.new_object_id();
+            let signet = doc.add_object(dictionary! {
+                "Title" => Object::string_literal("SIGNET-3"), "Parent" => signets,
+                "Dest" => vec![pages[2].into(), "Fit".into()],
+            });
+            doc.objects.insert(
+                signets,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Outlines", "First" => signet, "Last" => signet, "Count" => 1,
+                }),
+            );
+            catalogue.set("Outlines", signets);
+            let piece = doc.add_object(flux(dictionary! { "Type" => "EmbeddedFile" }, "PIECE-3"));
+            let fichier = doc.add_object(dictionary! {
+                "Type" => "Filespec", "F" => Object::string_literal("PIECE-3.txt"),
+                "EF" => dictionary! { "F" => piece },
+            });
+            let noms = vec![Object::string_literal("PIECE-3"), fichier.into()];
+            catalogue.set(
+                "Names",
+                dictionary! { "EmbeddedFiles" => dictionary! { "Names" => noms } },
+            );
+            let infos =
+                doc.add_object(dictionary! { "Title" => Object::string_literal("TITRE-3") });
+            doc.trailer.set("Info", infos);
+        }
+        Piege::Calques => {
+            let calque = doc.add_object(dictionary! {
+                "Type" => "OCG", "Name" => Object::string_literal("masqué"),
+            });
+            commun.set("Properties", dictionary! { "C1" => calque });
+            dessin = format!("/OC /C1 BDC {dessin} EMC");
+            catalogue.set(
+                "OCProperties",
+                dictionary! {
+                    "OCGs" => vec![calque.into()],
+                    "D" => dictionary! { "OFF" => vec![calque.into()] },
+                },
+            );
+        }
+        Piege::ImageImbriquee => {
+            let f = doc.add_object(formulaire(None, "200 0 0 200 0 0 cm /Im1 Do"));
+            objets.set("Fm1", f);
+            dessin = "q 1 0 0 1 100 300 cm /Fm1 Do Q".to_owned();
+        }
+        Piege::Cachettes => {
+            // Même nom qu'une police utilisée page 1, et image à l'historique bavard
+            objets.set("F1", objets.get(b"Im3").unwrap().clone());
+            let historique = doc.add_object(flux(dictionary! {}, "TEXTE-3"));
+            let mut bavarde = image("IMAGE-1");
+            bavarde.dict.set("Metadata", historique);
+            let bavarde = doc.add_object(bavarde);
+            objets.set("Im1", bavarde);
+            // Un formulaire qui s'appelle lui-même
+            let boucle = "q 80 0 0 80 0 0 cm /Im1 Do Q /Fm1 Do";
+            let boucle = doc.add_object(formulaire(Some(ressources), boucle));
+            objets.set("Fm1", boucle);
+            let motif = doc.add_object(flux(
+                dictionary! {
+                    "Type" => "Pattern", "PatternType" => 1, "PaintType" => 1, "TilingType" => 1,
+                    "BBox" => vec![0.into(), 0.into(), 20.into(), 20.into()],
+                    "XStep" => 20, "YStep" => 20, "Resources" => ressources,
+                },
+                "q 10 0 0 10 0 0 cm /Im1 Do Q",
+            ));
+            commun.set("Pattern", dictionary! { "P1" => motif, "P3" => motif });
+            let mut masque = formulaire(Some(ressources), "0.5 g 0 0 200 200 re f");
+            masque.dict.set(
+                "Group",
+                dictionary! { "S" => "Transparency", "CS" => "DeviceGray" },
+            );
+            let masque = doc.add_object(masque);
+            commun.set(
+                "ExtGState",
+                dictionary! { "G1" => dictionary! {
+                    "SMask" => dictionary! { "S" => "Luminosity", "G" => masque },
+                } },
+            );
+            dessin = "/Pattern cs /P1 scn 300 300 100 100 re f q /G1 gs /Fm1 Do Q".to_owned();
+            let voisin = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "P" => pages[2],
+                "Rect" => vec![0.into(), 0.into(), 9.into(), 9.into()],
+                "V" => Object::string_literal("CHAMP-3"),
+            });
+            let apparence = doc.add_object(formulaire(
+                Some(ressources),
+                "q 90 0 0 90 0 0 cm /Im1 Do Q /DeviceRGB cs 1 0 0 sc 100 0 50 50 re f",
+            ));
+            let tampon = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Stamp", "F" => 4, "Kids" => vec![voisin.into()],
+                "Rect" => vec![300.into(), 500.into(), 500.into(), 700.into()],
+                "AP" => dictionary! { "N" => apparence }, "IRT" => voisin, "Popup" => voisin,
+                "Dest" => vec![pages[2].into(), "Fit".into()],
+            });
+            // Un commentaire et sa bulle, qui renvoient l'un à l'autre
+            let bulle = doc.new_object_id();
+            let note = doc.add_object(dictionary! {
+                "Type" => "Annot", "Subtype" => "Highlight", "F" => 4, "Popup" => bulle,
+                "Rect" => vec![100.into(), 690.into(), 200.into(), 720.into()],
+                "QuadPoints" => [100, 720, 200, 720, 100, 690, 200, 690].map(Object::from).to_vec(),
+                "C" => vec![1.into(), 1.into(), 0.into()],
+                "Contents" => Object::string_literal("à relire"),
+            });
+            doc.objects.insert(
+                bulle,
+                Object::Dictionary(dictionary! {
+                    "Type" => "Annot", "Subtype" => "Popup", "Parent" => note, "Open" => true,
+                    "Rect" => vec![400.into(), 100.into(), 550.into(), 200.into()],
+                }),
+            );
+            annotations[0].extend([tampon.into(), note.into(), bulle.into()]);
+        }
+        Piege::Glyphes => {
+            let glyphe = doc.add_object(flux(dictionary! {}, "1000 0 d0 /Im3 Do"));
+            let largeurs: Vec<Object> = vec![1000.into()];
+            let differences: Vec<Object> = vec![97.into(), "a".into()];
+            let police = doc.add_object(dictionary! {
+                "Type" => "Font", "Subtype" => "Type3", "FirstChar" => 97, "LastChar" => 97,
+                "FontBBox" => vec![0.into(), 0.into(), 1000.into(), 1000.into()],
+                "FontMatrix" => vec![0.001.into(), 0.into(), 0.into(), 0.001.into(), 0.into(), 0.into()],
+                "Widths" => largeurs, "CharProcs" => dictionary! { "a" => glyphe },
+                "Encoding" => dictionary! { "Type" => "Encoding", "Differences" => differences },
+                "Resources" => ressources,
+            });
+            polices.set("T3", police);
+            dessin.push_str(" BT /T3 10 Tf 50 50 Td (b) Tj ET");
+        }
+        Piege::SansApparence | Piege::ApparencePerimee => {
+            let perimee = piege == Piege::ApparencePerimee;
+            let mut widget = dictionary! {
+                "Type" => "Annot", "Subtype" => "Widget", "F" => 4, "FT" => "Tx",
+                "T" => Object::string_literal("nom"), "V" => Object::string_literal("CHAMP-1"),
+                "Rect" => vec![100.into(), 600.into(), 300.into(), 630.into()],
+                "DA" => Object::string_literal("/F1 12 Tf 0 g"),
+            };
+            if perimee {
+                let ancienne = doc.add_object(formulaire(None, "0.5 g 0 0 200 200 re f"));
+                widget.set("AP", dictionary! { "N" => ancienne });
+            }
+            let widget = doc.add_object(widget);
+            annotations[0].push(widget.into());
+            catalogue.set(
+                "AcroForm",
+                dictionary! {
+                    "Fields" => vec![widget.into()], "NeedAppearances" => perimee,
+                    "DR" => dictionary! { "Font" => dictionary! { "F1" => police } },
+                },
+            );
+        }
+    }
+
+    commun.set("Font", polices);
+    commun.set("XObject", objets);
+    doc.objects.insert(ressources, Object::Dictionary(commun));
+    for (i, id) in pages.iter().enumerate() {
+        let n = i + 1;
+        let dessin = if n == 1 {
+            dessin.clone()
+        } else {
+            format!("q 200 0 0 200 100 300 cm /Im{n} Do Q")
+        };
+        let contenu = format!("BT /F1 24 Tf 100 700 Td (TEXTE-{n}) Tj ET {dessin}");
+        let contenu = doc.add_object(flux(dictionary! {}, contenu));
+        let mut page = dictionary! {
+            "Type" => "Page", "Parent" => racine, "Contents" => contenu,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        };
+        if !annotations[i].is_empty() {
+            page.set("Annots", annotations[i].clone());
+        }
+        doc.objects.insert(*id, Object::Dictionary(page));
+    }
+    // Ressources héritées : un seul dictionnaire pour les trois pages
+    let enfants: Vec<Object> = pages.iter().map(|id| (*id).into()).collect();
+    doc.objects.insert(
+        racine,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages", "Kids" => enfants, "Count" => 3, "Resources" => ressources,
+        }),
+    );
+    let catalogue = doc.add_object(catalogue);
+    doc.trailer.set("Root", catalogue);
+    let mut octets = Vec::new();
+    doc.save_to(&mut octets).unwrap();
+    octets
+}
+
+/// Cherche la marque partout : octets bruts, tous les objets, tous les flux.
+fn contient(pdf: &[u8], marque: &str) -> bool {
+    let utf16: Vec<u8> = marque.encode_utf16().flat_map(u16::to_be_bytes).collect();
+    let dans = |octets: &[u8]| {
+        [marque.as_bytes(), &utf16]
+            .iter()
+            .any(|m| octets.windows(m.len()).any(|f| f == *m))
+    };
+    if dans(pdf) {
+        return true;
+    }
+    // Flux compressés pris dans les octets, même absents de la table des objets
+    // (objets effacés, flux d'objets)
+    let debuts = pdf.windows(6).enumerate().filter(|(_, f)| *f == b"stream");
+    for (i, _) in debuts {
+        let mut reste = &pdf[i + 6..];
+        while let [b'\r' | b'\n', suite @ ..] = reste {
+            reste = suite;
+        }
+        let brut = Stream::new(dictionary! { "Filter" => "FlateDecode" }, reste.to_vec());
+        if brut.decompressed_content().is_ok_and(|c| dans(&c)) {
+            return true;
+        }
+    }
+    fn chercher(objet: &Object, dans: &dyn Fn(&[u8]) -> bool) -> bool {
+        let dans_dict = |d: &Dictionary| d.iter().any(|(k, v)| dans(k) || chercher(v, dans));
+        match objet {
+            Object::String(s, _) | Object::Name(s) => dans(s),
+            Object::Array(a) => a.iter().any(|o| chercher(o, dans)),
+            Object::Dictionary(d) => dans_dict(d),
+            Object::Stream(s) => {
+                let clair = s.get_plain_content().unwrap_or_default();
+                // Un texte écrit autrement, en hexadécimal par exemple
+                let textes = Content::decode(&clair).map_or(vec![], |c| c.operations);
+                let texte = |o: &Operation| {
+                    o.operands.iter().any(|x| match x {
+                        Object::Stream(_) => false,
+                        x => chercher(x, dans),
+                    })
+                };
+                dans(&clair) || dans_dict(&s.dict) || textes.iter().any(texte)
+            }
+            _ => false,
+        }
+    }
+    let doc = Pdf::load_mem(pdf).unwrap();
+    doc.objects.values().any(|o| chercher(o, &dans))
+        || chercher(&Object::Dictionary(doc.trailer.clone()), &dans)
+}
+
+fn extraire(pdf: Vec<u8>, garder: &[u32]) -> Result<Vec<u8>, Erreur> {
+    extraire_pages(moteur(), pdf, None, &garder.iter().copied().collect())
+}
+
+fn rendre(pdf: &[u8]) -> image::RgbImage {
+    let d = tempfile::tempdir().unwrap();
+    let chemin = d.path().join("page.pdf");
+    std::fs::write(&chemin, pdf).unwrap();
+    let doc = Document::ouvrir(moteur(), &chemin, None).unwrap();
+    doc.rendre_page(0, 100).unwrap().image
+}
+
+#[test]
+fn la_marque_est_trouvee_dans_l_original() {
+    let pdf = document(Piege::Aucun);
+    assert!(contient(&pdf, "TEXTE-3") && contient(&pdf, "IMAGE-3"));
+    assert!(!contient(&pdf, "TEXTE-4"));
+    // Même compressée, ou rangée dans un flux d'objets
+    let mut doc = Pdf::load_mem(&document(Piege::Signets)).unwrap();
+    doc.compress();
+    let mut moderne = Vec::new();
+    doc.save_modern(&mut moderne).unwrap();
+    for marque in ["TEXTE-3", "SIGNET-3", "PIECE-3", "TITRE-3"] {
+        assert!(contient(&moderne, marque), "{marque}");
+    }
+}
+
+#[test]
+fn garde_les_pages_dans_l_ordre() {
+    for garder in [[0, 1], [1, 2], [0, 2]] {
+        let pdf = extraire(document(Piege::Aucun), &garder).unwrap();
+        let doc = Pdf::load_mem(&pdf).unwrap();
+        assert_eq!(doc.get_pages().len(), 2);
+        for (i, page) in garder.iter().enumerate() {
+            let texte = doc.extract_text(&[i as u32 + 1]).unwrap();
+            assert_eq!(texte.trim(), format!("TEXTE-{}", page + 1));
+        }
+        for page in 0..3 {
+            for nom in ["TEXTE", "IMAGE"] {
+                let marque = format!("{nom}-{}", page + 1);
+                assert_eq!(contient(&pdf, &marque), garder.contains(&page), "{marque}");
+            }
+        }
+    }
+}
+
+#[test]
+fn rien_des_pages_retirees() {
+    let pdf = extraire(document(Piege::Aucun), &[0]).unwrap();
+    for marque in ["TEXTE-2", "TEXTE-3", "IMAGE-2", "IMAGE-3"] {
+        assert!(!contient(&pdf, marque), "{marque}");
+    }
+    assert!(contient(&pdf, "TEXTE-1") && contient(&pdf, "IMAGE-1"));
+}
+
+#[test]
+fn lien_interne_retire_lien_web_garde() {
+    let pdf = extraire(document(Piege::Lien), &[0]).unwrap();
+    for marque in ["TEXTE-2", "TEXTE-3", "IMAGE-2", "IMAGE-3", "GoTo"] {
+        assert!(!contient(&pdf, marque), "{marque}");
+    }
+    assert!(contient(&pdf, "example.org"));
+    let doc = Pdf::load_mem(&pdf).unwrap();
+    let page = doc.get_pages()[&1];
+    assert_eq!(doc.get_page_annotations(page).unwrap().len(), 1);
+}
+
+#[test]
+fn champ_partage() {
+    let original = document(Piege::Champ);
+    assert!(contient(&original, "CHAMP-3"));
+    let pdf = extraire(original, &[0]).unwrap();
+    for marque in ["CHAMP-3", "TEXTE-3", "IMAGE-3"] {
+        assert!(!contient(&pdf, marque), "{marque}");
+    }
+    assert!(contient(&pdf, "CHAMP-1"));
+}
+
+#[test]
+fn ni_signets_ni_pieces_jointes() {
+    let pdf = extraire(document(Piege::Signets), &[0]).unwrap();
+    for marque in ["SIGNET-3", "PIECE-3", "TITRE-3", "TEXTE-3", "IMAGE-3"] {
+        assert!(!contient(&pdf, marque), "{marque}");
+    }
+}
+
+#[test]
+fn calques_refuses() {
+    let e = extraire(document(Piege::Calques), &[0])
+        .map(|_| ())
+        .unwrap_err();
+    assert!(matches!(e, Erreur::PagesImpossibles), "{e}");
+}
+
+#[test]
+fn image_imbriquee_gardee() {
+    let pdf = extraire(document(Piege::ImageImbriquee), &[0]).unwrap();
+    assert!(contient(&pdf, "IMAGE-1") && !contient(&pdf, "IMAGE-3"));
+}
+
+#[test]
+fn ressources_cachees_nettoyees() {
+    let original = document(Piege::Cachettes);
+    assert!(contient(&original, "CHAMP-3"));
+    let pdf = extraire(original, &[0]).unwrap();
+    for marque in ["TEXTE-2", "TEXTE-3", "IMAGE-2", "IMAGE-3", "CHAMP-3"] {
+        assert!(!contient(&pdf, marque), "{marque}");
+    }
+    assert!(contient(&pdf, "TEXTE-1") && contient(&pdf, "IMAGE-1"));
+}
+
+#[test]
+fn cas_douteux_refuses() {
+    for piege in [
+        Piege::Glyphes,
+        Piege::SansApparence,
+        Piege::ApparencePerimee,
+    ] {
+        let e = extraire(document(piege), &[0]).map(|_| ()).unwrap_err();
+        assert!(matches!(e, Erreur::PagesImpossibles), "{piege:?} : {e}");
+    }
+}
+
+#[test]
+fn rendu_inchange() {
+    let fichiers = [
+        "melange.pdf",
+        "pivote.pdf",
+        "rogne.pdf",
+        "formulaire.pdf",
+        "complet.pdf",
+    ];
+    let pieges = ACCEPTES.map(|p| (format!("{p:?}"), document(p)));
+    let fichiers = fichiers.map(|f| (f.to_owned(), std::fs::read(donnee(f)).unwrap()));
+    for (nom, pdf) in pieges.into_iter().chain(fichiers) {
+        let avant = rendre(&pdf);
+        let apres = rendre(&extraire(pdf, &[0]).unwrap());
+        assert!(avant == apres, "{nom} : rendu différent");
+    }
+}
+
+#[test]
+fn avec_mot_de_passe() {
+    let pdf = std::fs::read(donnee("chiffre.pdf")).unwrap();
+    let garder = Pages::from([0]);
+    let copie = extraire_pages(moteur(), pdf.clone(), Some("secret"), &garder).unwrap();
+    assert!(rendre(&copie).pixels().any(|p| p.0 != [255; 3]));
+    let e = extraire_pages(moteur(), pdf, None, &garder)
+        .map(|_| ())
+        .unwrap_err();
+    assert!(matches!(e, Erreur::MotDePasseRequis), "{e}");
+}
+
+#[test]
+fn choix_invalide() {
+    for garder in [&[][..], &[3], &[0, 3]] {
+        let e = extraire(document(Piege::Aucun), garder)
+            .map(|_| ())
+            .unwrap_err();
+        assert!(matches!(e, Erreur::PagesInvalides), "{e}");
+    }
+}

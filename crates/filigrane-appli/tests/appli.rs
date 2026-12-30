@@ -126,6 +126,8 @@ fn chaque_erreur_a_un_message_clair() {
         Erreur::PhotoIllisible,
         Erreur::PoliceIllisible,
         Erreur::MasquageImpossible,
+        Erreur::PagesInvalides,
+        Erreur::PagesImpossibles,
         Erreur::FichierModifie,
         Erreur::Annule,
         Erreur::Io(acces),

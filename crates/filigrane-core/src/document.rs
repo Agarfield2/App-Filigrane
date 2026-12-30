@@ -85,7 +85,7 @@ pub(crate) fn ouvrir_pdf<'m>(
     ouvrir_octets(moteur, std::fs::read(source)?, mot_de_passe)
 }
 
-fn ouvrir_octets<'m>(
+pub(crate) fn ouvrir_octets<'m>(
     moteur: &'m Moteur,
     octets: Vec<u8>,
     mot_de_passe: Option<&str>,
