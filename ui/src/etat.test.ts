@@ -2,7 +2,7 @@
 import { describe, expect, test, vi } from "vitest";
 import {
   type Fichier, DernierSeulement, Envois, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
-  prochainZoom, resumer, tracer,
+  prochainZoom, reprendreZones, resumer, situer, tracer,
 } from "./etat";
 import page from "../index.html?raw";
 
@@ -114,14 +114,19 @@ describe("tracé d'une zone", () => {
     for (const cote of ["x0", "y0", "x1", "y1"] as const) expect(obtenue![cote]).toBeCloseTo(attendue[cote]);
   };
   test("dans les deux sens", () => {
-    verifier(tracer({ x: 120, y: 90 }, { x: 200, y: 250 }, cadre), zone);
-    verifier(tracer({ x: 200, y: 250 }, { x: 120, y: 90 }, cadre), zone);
+    verifier(tracer(situer({ x: 120, y: 90 }, cadre), { x: 200, y: 250 }, cadre), zone);
+    verifier(tracer(situer({ x: 200, y: 250 }, cadre), { x: 120, y: 90 }, cadre), zone);
   });
   test("relâché hors de la page", () => {
-    verifier(tracer({ x: 120, y: 90 }, { x: 999, y: 999 }, cadre), { ...zone, x1: 1, y1: 1 });
+    verifier(tracer(situer({ x: 120, y: 90 }, cadre), { x: 999, y: 999 }, cadre), { ...zone, x1: 1, y1: 1 });
   });
   test("trop petit pour être voulu", () => {
-    expect(tracer({ x: 120, y: 90 }, { x: 123, y: 200 }, cadre)).toBeNull();
+    expect(tracer(situer({ x: 120, y: 90 }, cadre), { x: 123, y: 200 }, cadre)).toBeNull();
+  });
+  test("le début reste sur la donnée si la page défile ou s'agrandit pendant le tracé", () => {
+    const depart = situer({ x: 120, y: 90 }, cadre);
+    verifier(tracer(depart, { x: 200, y: 100 }, { ...cadre, top: -100 }), zone);
+    verifier(tracer(depart, { x: 300, y: 450 }, { ...cadre, width: 400, height: 800 }), zone);
   });
 });
 
@@ -168,4 +173,11 @@ test("après une répétition, demande de vérifier et compte les fichiers laiss
   expect(bilanRepetition(2)).toBe(
     "2 fichiers laissés de côté (page absente ou fichier non ouvert). Vérifie chaque page avant d'envoyer.",
   );
+});
+
+test("une liste en retard ne change pas les zones affichées", () => {
+  const affiches = [fichier({ id: 1 }), fichier({ id: 2, zones: { 0: [zone] } })];
+  // Partie du moteur avant que la zone de 1 soit retirée et celle de 2 tracée
+  const retard = [fichier({ id: 1, zones: { 0: [zone] } }), fichier({ id: 2 }), fichier({ id: 3, zones: { 1: [zone] } })];
+  expect(reprendreZones(retard, affiches).map((f) => f.zones)).toEqual([{}, { 0: [zone] }, { 1: [zone] }]);
 });

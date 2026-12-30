@@ -76,19 +76,35 @@ export function blocage({ fichiers, saisie, usage, logo }: Situation): string | 
 export const nombreZones = (f: Fichier) =>
   Object.values(f.zones).reduce((total, zones) => total + zones.length, 0);
 
+/** `liste`, avec les zones de `source` pour les fichiers qu'elle connaît. */
+export function reprendreZones(liste: Fichier[], source: Fichier[]): Fichier[] {
+  const connues = new Map(source.map((f) => [f.id, f.zones]));
+  return liste.map((f) => ({ ...f, zones: connues.get(f.id) ?? f.zones }));
+}
+
 export interface Point { x: number; y: number }
 export interface Cadre { left: number; top: number; width: number; height: number }
 
 /** En dessous, c'est un clic qui a bougé. En pixels à l'écran. */
 const COTE_MINIMUM = 5;
 
-/** Zone entre deux points de l'écran, bornée à la page. `null` si elle est trop petite. */
-export function tracer(depart: Point, fin: Point, cadre: Cadre): Zone | null {
+/** Point de l'écran en parts de la page, ramené au bord s'il est dehors. */
+export function situer(point: Point, cadre: Cadre): Point {
   const part = (valeur: number, debut: number, taille: number) =>
     Math.min(1, Math.max(0, (valeur - debut) / taille));
-  const xs = [depart.x, fin.x].map((x) => part(x, cadre.left, cadre.width));
-  const ys = [depart.y, fin.y].map((y) => part(y, cadre.top, cadre.height));
-  const zone = { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  return { x: part(point.x, cadre.left, cadre.width), y: part(point.y, cadre.top, cadre.height) };
+}
+
+/**
+ * Zone entre `depart`, déjà situé sur la page, et un point de l'écran. `null` si elle est trop
+ * petite. La page peut défiler entre les deux : un départ gardé en pixels glisserait avec elle.
+ */
+export function tracer(depart: Point, fin: Point, cadre: Cadre): Zone | null {
+  const arrivee = situer(fin, cadre);
+  const zone = {
+    x0: Math.min(depart.x, arrivee.x), y0: Math.min(depart.y, arrivee.y),
+    x1: Math.max(depart.x, arrivee.x), y1: Math.max(depart.y, arrivee.y),
+  };
   const assez = (zone.x1 - zone.x0) * cadre.width >= COTE_MINIMUM
     && (zone.y1 - zone.y0) * cadre.height >= COTE_MINIMUM;
   return assez ? zone : null;

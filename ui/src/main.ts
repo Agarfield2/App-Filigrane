@@ -1,7 +1,8 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, resumer,
+  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, reprendreZones,
+  resumer,
 } from "./etat";
 import { creerVue } from "./vue";
 
@@ -145,7 +146,7 @@ function agirSurZones(action: () => Promise<Fichier[]>): void {
   afficher();
   envois.ajouter(async () => {
     try {
-      recevoir(await action());
+      fichiers = reprendreZones(fichiers, await action());
     } catch (erreur) {
       informer(api.lireErreur(erreur), true);
       throw erreur;
@@ -327,10 +328,10 @@ function selectionner(id: number | null, numero = 0): void {
 }
 
 function recevoir(liste: Fichier[]): void {
-  const connus = new Map(fichiers.map((f) => [f.id, f]));
+  const connus = new Set(fichiers.map((f) => f.id));
   const nouveau = liste.find((f) => !connus.has(f.id));
-  // Des zones en route vers le moteur manquent encore dans sa liste
-  fichiers = enAttente.size > 0 ? liste.map((f) => ({ ...f, zones: connus.get(f.id)?.zones ?? f.zones })) : liste;
+  // Cette liste a pu partir du moteur avant le dernier changement de zones
+  fichiers = reprendreZones(liste, fichiers);
   if (nouveau) selectionner(nouveau.id);
   else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
   else afficher();

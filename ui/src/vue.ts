@@ -1,5 +1,5 @@
 // La page affichée : zoom, déplacement et tracé des zones. Tout ce qui touche à #cadre est ici.
-import { type Zone, PALIERS, prochainZoom, tracer } from "./etat";
+import { type Point, type Zone, PALIERS, prochainZoom, situer, tracer } from "./etat";
 
 export interface Vue {
   /** `cle` identifie le fichier et la page de l'image : « id:page ». */
@@ -51,7 +51,10 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
   let opaque = false;
   /** Nombre de changements de zones, pour reconnaître une image partie avant le dernier. */
   let tracees = 0;
-  let depart: { x: number; y: number } | null = null;
+  /** Début du tracé, en parts de la page. */
+  let depart: Point | null = null;
+  /** Dernière position de la souris pendant le tracé, à l'écran. */
+  let pointe: Point = { x: 0, y: 0 };
   const ebauche = document.createElement("div");
   ebauche.className = "opaque";
 
@@ -99,6 +102,8 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
       return bloc;
     }) : [];
     calque.replaceChildren(...blocs);
+    // Un aperçu peut arriver pendant un tracé
+    if (depart) ebaucher();
   }
 
   function changer(zones: Zone[]): void {
@@ -107,6 +112,18 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
     tracees++;
     dessinerZones();
     actions.surZones(zones);
+  }
+
+  const zoneTracee = () => depart && tracer(depart, pointe, feuille.getBoundingClientRect());
+
+  function ebaucher(): void {
+    const zone = zoneTracee();
+    if (zone) {
+      placer(ebauche, zone);
+      calque.append(ebauche);
+    } else {
+      ebauche.remove();
+    }
   }
 
   function abandonner(): void {
@@ -145,6 +162,7 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
     const apres = feuille.getBoundingClientRect();
     cadre.scrollLeft += apres.left + partX * apres.width - px;
     cadre.scrollTop += apres.top + partY * apres.height - py;
+    if (depart) ebaucher();
     afficher();
     actions.surZoom();
   }
@@ -164,12 +182,18 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
     course = 0;
   }, { passive: false });
 
+  // La page bouge sous une souris immobile : la zone change quand même
+  cadre.addEventListener("scroll", () => {
+    if (depart) ebaucher();
+  });
+
   let prise: { x: number; y: number; gauche: number; haut: number } | null = null;
   feuille.addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest("button")) return;
     if (enMasquage) {
       if (!modifiable || visible !== cleZones) return;
-      depart = { x: e.clientX, y: e.clientY };
+      pointe = { x: e.clientX, y: e.clientY };
+      depart = situer(pointe, feuille.getBoundingClientRect());
       feuille.setPointerCapture(e.pointerId);
       return;
     }
@@ -178,13 +202,8 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
   });
   feuille.addEventListener("pointermove", (e) => {
     if (depart) {
-      const zone = tracer(depart, { x: e.clientX, y: e.clientY }, feuille.getBoundingClientRect());
-      if (zone) {
-        placer(ebauche, zone);
-        calque.append(ebauche);
-      } else {
-        ebauche.remove();
-      }
+      pointe = { x: e.clientX, y: e.clientY };
+      ebaucher();
       return;
     }
     if (!prise) return;
@@ -198,7 +217,8 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
   });
   feuille.addEventListener("pointerup", (e) => {
     if (!depart) return;
-    const zone = tracer(depart, { x: e.clientX, y: e.clientY }, feuille.getBoundingClientRect());
+    pointe = { x: e.clientX, y: e.clientY };
+    const zone = zoneTracee();
     abandonner();
     if (zone) changer([...liste, zone]);
   });
