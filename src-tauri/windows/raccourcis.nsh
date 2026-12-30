@@ -54,7 +54,8 @@
   !insertmacro PREVENIR_EXPLORATEUR
 !macroend
 
-!macro NSIS_HOOK_PREUNINSTALL
+; Après, et non avant : la personne peut encore annuler quand Filigrane est ouverte
+!macro NSIS_HOOK_POSTUNINSTALL
   !insertmacro RETIRER_EXTENSION ".pdf"
   !insertmacro RETIRER_EXTENSION ".jpg"
   !insertmacro RETIRER_EXTENSION ".jpeg"

@@ -63,8 +63,10 @@ function Uninstall-Filigrane {
   Start-Process (Get-ItemProperty $desinstallation).UninstallString.Trim('"') '/S' -Wait
   # Le programme de désinstallation se recopie ailleurs et rend la main aussitôt
   $fin = (Get-Date).AddMinutes(1)
-  while (Test-Path $desinstallation) {
-    if ((Get-Date) -gt $fin) { throw 'La désinstallation ne se termine pas.' }
+  # Les deux dernières clés qu'il retire, dans cet ordre
+  $dernieres = "$classes\Filigrane.Document", "$classes\Applications\filigrane-app.exe"
+  while ((@($desinstallation) + $dernieres | Where-Object { Test-Path $_ })) {
+    if ((Get-Date) -gt $fin) { throw 'La désinstallation ne se termine pas, ou oublie des clés.' }
     Start-Sleep -Milliseconds 200
   }
 }
@@ -92,9 +94,6 @@ try {
   if (Test-Path "$classes\SystemFileAssociations\.png") { throw 'Clé vide oubliée : SystemFileAssociations\.png' }
   New-Item "$classes\SystemFileAssociations\.png\shell\$temoin" -Force -Value 'Autre' | Out-Null
   Confirm-Voisins $defauts
-  foreach ($cle in 'Filigrane.Document', 'Applications\filigrane-app.exe') {
-    if (Test-Path "$classes\$cle") { throw "Clé oubliée : $cle" }
-  }
   foreach ($e in $extensions) {
     if (Test-Path "$classes\SystemFileAssociations\$e\shell\Filigrane") { throw "Raccourci oublié : $e" }
     Confirm-Egal "$e, « Ouvrir avec »" (Get-Valeur "$e\OpenWithProgids" 'Filigrane.Document') $null
