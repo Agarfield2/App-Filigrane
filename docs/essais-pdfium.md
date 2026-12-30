@@ -43,6 +43,7 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
   même objet enregistré plusieurs fois compte aussi. Un débord de 10 points (5 % du petit côté
   sur une très petite page) est accepté, comme un fond placé au même endroit, à un point près.
   Un emplacement impossible à calculer est refusé si une page retirée montre l'objet ;
+- image dont l'espace de couleurs est un nom à chercher dans les ressources de la page ;
 - dictionnaire de symboles JBIG2 commun à une image retirée ;
 - glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
 - contenu mal formé, de plus de 16 Mo par page une fois décompressé, ou dont une seule opération

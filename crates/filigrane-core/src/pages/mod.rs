@@ -371,11 +371,24 @@ impl Nettoyage {
             .get(b"Subtype")
             .and_then(Object::as_name)
         {
-            Ok(b"Image") => {}
+            Ok(b"Image") => self.refuser_couleurs_nommees(id)?,
             Ok(b"Form") => parcours.a_lire.push((id, portee)),
             _ => return Err(Erreur::PagesImpossibles),
         }
         Ok(())
+    }
+
+    /// Un tel nom se cherche dans les ressources de la page, dont la copie retire ce
+    /// que le contenu ne cite pas : l'image changerait de couleurs.
+    fn refuser_couleurs_nommees(&self, image: ObjectId) -> Result<(), Erreur> {
+        const CONNUES: [&[u8]; 4] = [b"DeviceGray", b"DeviceRGB", b"DeviceCMYK", b"Pattern"];
+        let couleurs = self.lire(self.flux(image)?.dict.get(b"ColorSpace").ok())?;
+        match couleurs {
+            Some(Object::Name(nom)) if !CONNUES.contains(&nom.as_slice()) => {
+                Err(Erreur::PagesImpossibles)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn motif(

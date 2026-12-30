@@ -1087,6 +1087,64 @@ fn images_partagees_ordinaires_acceptees() {
     assert!(contient(&copie, "IMAGE-2") && !contient(&copie, "IMAGE-3"));
 }
 
+#[test]
+fn couleurs_nommees_refusees() {
+    let avec = |couleurs: Object| {
+        let mut im = image("IMAGE-1");
+        im.dict.set("ColorSpace", couleurs);
+        let mut doc = nouveau();
+        let objets = dictionary! { "O" => doc.add_object(im) };
+        let espaces = dictionary! {
+            "CS0" => vec!["Indexed".into(), "DeviceRGB".into(), 1.into(),
+                Object::string_literal("\x7f\x00\x00\x00\x7f\x00")],
+        };
+        let page = dictionary! {
+            "Contents" => doc.add_object(flux(dictionary! {}, "q 90 0 0 90 9 9 cm /O Do Q")),
+            "Resources" => dictionary! { "XObject" => objets, "ColorSpace" => espaces },
+        };
+        assembler(doc, vec![page, dictionary! {}], dictionary! {})
+    };
+    // Ce nom se cherche dans les ressources de la page, que la copie réduit
+    verifier_refus("nom", avec("CS0".into()));
+    assert!(extraire(avec("DeviceGray".into()), &[0]).is_ok());
+}
+
+#[test]
+fn formulaire_commun_a_deux_pages_gardees() {
+    let texte = "0 0.5 0 rg 0 0 60 60 re f q 40 0 0 40 10 10 cm /Im1 Do Q";
+    let commun = std::cell::Cell::new(None);
+    let pages = [
+        "q 1 0 0 1 20 20 cm /O Do Q",
+        "BT /F1 9 Tf 20 20 Td (SECRET) Tj ET",
+        "0 0 1 rg 0 0 99 9 re f",
+        "q 2 0 0 2 50 50 cm /O Do Q",
+    ];
+    let pdf = placer(&pages, |doc, _| {
+        let id = commun.get().unwrap_or_else(|| {
+            let im = doc.add_object(image("IMAGE-1"));
+            formulaire_haut(doc, im, texte, [1, 0, 0, 1, 0, 0])
+        });
+        commun.set(Some(id));
+        id
+    });
+    // Un formulaire à la taille de son dessin
+    let mut doc = Pdf::load_mem(&pdf).unwrap();
+    let forme = doc.objects.get_mut(&commun.get().unwrap()).unwrap();
+    let forme = forme.as_stream_mut().unwrap();
+    forme.dict.set("BBox", cadre([0, 0, 60, 60]));
+    let mut pdf = Vec::new();
+    doc.save_to(&mut pdf).unwrap();
+
+    let copie = extraire(pdf.clone(), &[0, 3]).unwrap();
+    assert!(!contient(&copie, "SECRET"));
+    let (avant, apres) = (pages_rendues(&pdf), pages_rendues(&copie));
+    assert_eq!(apres.len(), 2);
+    for (i, page) in [0, 3].into_iter().enumerate() {
+        assert!(avant[page].image.pixels().any(|p| p.0 != [255; 3]));
+        assert!(avant[page].image == apres[i].image, "page {}", page + 1);
+    }
+}
+
 /// Police Type 3 commune à deux pages ; le glyphe `b` ne sert qu'à la seconde.
 fn police_dessinee(glyphe_b: &str) -> Vec<u8> {
     let mut doc = nouveau();
