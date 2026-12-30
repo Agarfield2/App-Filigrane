@@ -53,7 +53,7 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 |---|---|---|
 | Fichiers | PDF, JPG, PNG | PDF |
 | Texte du document | plus sélectionnable | toujours sélectionnable |
-| Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** (auteur et pièces jointes : sauf si des pages sont retirées) |
+| Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** ; si des pages sont retirées, seuls restent le texte caché et les liens web |
 | Masquer une zone | oui, l'information est absente du résultat | non |
 | Retirer le filigrane | difficile sur une carte ou une photo, **plus facile sur du texte noir** | facile |
 
@@ -88,12 +88,15 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 - N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
 - Un PDF dont une page est illisible est refusé en entier.
 - Si tu retires des pages en « Autre PDF » :
+  - les signets, les liens entre pages, les pièces jointes, les scripts et les propriétés du PDF
+    (auteur, titre…) sont retirés ;
   - les champs de formulaire restent visibles, mais ne peuvent plus être remplis ;
   - certains PDF sont refusés par prudence : PDF à calques, certains formulaires vierges, très
-    grands plans vectoriels, certains scans compressés. Garde alors toutes les pages, ou choisis
-    « Pièce d'identité, justificatif » ;
-  - ce qui est caché hors de la partie visible d'une page gardée peut rester dans le fichier, par
-    exemple une grande image ou une planche dont chaque page ne montre qu'un morceau ;
+    grands plans vectoriels, certains scans compressés, grande image étalée sur plusieurs
+    pages (page web imprimée en PDF). Garde alors toutes les pages, ou choisis « Pièce
+    d'identité, justificatif » ;
+  - ce qu'une page gardée contient sans le montrer peut rester dans le fichier, par exemple la
+    partie rognée d'une image, ou une planche recopiée en entier sur chaque page ;
   - une police partagée peut révéler quels caractères le document entier utilise, pas son texte.
 
   Pour un document sensible, choisis « Pièce d'identité, justificatif » : seul ce qui est visible
