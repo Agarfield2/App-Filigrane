@@ -614,7 +614,9 @@ fn deux_pages(contenus: [&[&str]; 2]) -> Vec<u8> {
         let morceaux: Vec<Object> = textes
             .iter()
             .map(|t| {
-                let ajouter = || doc.add_object(flux(dictionary! {}, *t));
+                let mut morceau = flux(dictionary! {}, *t);
+                morceau.compress().unwrap();
+                let ajouter = || doc.add_object(morceau);
                 (*connus.entry(t.to_string()).or_insert_with(ajouter)).into()
             })
             .collect();
@@ -818,15 +820,14 @@ fn glyphes_en_image_refuses_sauf_masques() {
 
 #[test]
 fn contenu_demesure_refuse() {
-    // Des tableaux vides : peu d'octets, mais beaucoup de mémoire une fois lus
-    let mut tableaux = flux(dictionary! {}, format!("[{}] TJ", "[]".repeat(600_000)));
-    tableaux.compress().unwrap();
-    let mut doc = nouveau();
-    let page = dictionary! { "Contents" => doc.add_object(tableaux) };
-    verifier_refus(
-        "tableaux",
-        assembler(doc, vec![page.clone(), page], dictionary! {}),
-    );
+    // Peu d'octets, mais beaucoup de mémoire une fois lus : tout est retenu jusqu'à
+    // l'opérateur
+    let barres = format!("[{}]", "/".repeat(4097));
+    let melange = format!("[{}{}]", "[]".repeat(29), "/".repeat(996));
+    for motif in ["/", "[]", "()", "<<//1>>", "0 ", "null", &barres, &melange] {
+        let contenu = motif.repeat(15_000_000 / motif.len()) + " n";
+        verifier_refus(&motif[..motif.len().min(9)], deux_pages([&[&contenu], &[]]));
+    }
 
     let mut morceau = flux(dictionary! {}, "1 0 0 1 0 0 cm\n".repeat(700_000));
     morceau.compress().unwrap();
@@ -843,7 +844,15 @@ fn contenu_demesure_refuse() {
 #[test]
 fn contenu_mal_forme_refuse() {
     // Ce qui suit l'erreur serait perdu en silence
-    for contenu in ["q Q ) /Im1 Do", "q Q (abc", "q Q 1 2", "q Q /Im1"] {
+    for contenu in [
+        "q Q ) /Im1 Do",
+        "q Q (abc",
+        "q Q 1 2",
+        "q Q /Im1",
+        // Le repère de fin, imité
+        "q Q FinDuContenu ) /Im1 Do",
+        "q Q FinDuContenu",
+    ] {
         let mut doc = nouveau();
         let id = doc.add_object(flux(dictionary! {}, contenu));
         let page = dictionary! { "Contents" => id };
@@ -852,4 +861,109 @@ fn contenu_mal_forme_refuse() {
             assembler(doc, vec![page, dictionary! {}], dictionary! {}),
         );
     }
+}
+
+#[test]
+fn long_contenu_garde() {
+    // Ce qui ressemble à un opérateur, ou à une fin d'image, ne coupe pas le contenu
+    let pieges = "BT /F1 9 Tf 20 20 Td (un \\) Do \\( (Q) texte) Tj <4142> Tj ET % Q ( Do\n\
+         /P <</MCID 0 /T [(Q) <</a (Do)>>]>> BDC EMC \
+         q 9 0 0 9 50 50 cm BI /W 4 /H 2 /BPC 8 /CS /G ID a EI b\u{1}c EI Q\n";
+    let tableau = format!(
+        "BT /F1 1 Tf 0 90 Td [{}] TJ ET\n",
+        "(ab) -12.5 ".repeat(60_000)
+    );
+    let contenu = pieges.repeat(9000) + &tableau + "q 80 0 0 80 100 100 cm /Im1 Do Q";
+    assert!(contenu.len() > 2_000_000);
+
+    let mut doc = nouveau();
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let images = dictionary! {
+        "Im1" => doc.add_object(image("IMAGE-1")), "Im3" => doc.add_object(image("IMAGE-3")),
+    };
+    let page = dictionary! {
+        "Contents" => doc.add_object(flux(dictionary! {}, contenu)),
+        "Resources" => dictionary! {
+            "Font" => dictionary! { "F1" => police }, "XObject" => images,
+        },
+    };
+    let pdf = assembler(doc, vec![page, dictionary! {}], dictionary! {});
+    let copie = extraire(pdf.clone(), &[0]).unwrap();
+    assert!(contient(&copie, "IMAGE-1") && !contient(&copie, "IMAGE-3"));
+    assert!(rendre(&pdf) == rendre(&copie));
+}
+
+/// Deux scans de tailles différentes, affichés par le même petit contenu.
+fn scans(contenu: &str, objets: [&[(&str, u8)]; 2]) -> Vec<u8> {
+    let mut doc = nouveau();
+    let formes = [1, 2].map(|n| {
+        let texte = format!("BT /F1 9 Tf 20 20 Td (SCAN-{n}) Tj ET");
+        doc.add_object(formulaire(None, &texte))
+    });
+    let commun = doc.add_object(flux(dictionary! {}, contenu));
+    let pages = objets
+        .iter()
+        .zip([200, 201])
+        .map(|(noms, hauteur)| {
+            let mut xobjets = Dictionary::new();
+            for (nom, forme) in *noms {
+                xobjets.set(*nom, formes[usize::from(*forme) - 1]);
+            }
+            dictionary! {
+                "Contents" => commun, "MediaBox" => cadre([0, 0, 200, hauteur]),
+                "Resources" => dictionary! { "XObject" => xobjets },
+            }
+        })
+        .collect();
+    assembler(doc, pages, dictionary! {})
+}
+
+#[test]
+fn emballage_de_scans() {
+    let simple = "q 1 0 0 1 0 0 cm /G0 gs /Fm0 Do Q";
+    let copie = extraire(scans(simple, [&[("Fm0", 1)], &[("Fm0", 2)]]), &[0]).unwrap();
+    assert!(contient(&copie, "SCAN-1") && !contient(&copie, "SCAN-2"));
+
+    let double = "q /A Do /B Do Q";
+    for (nom, contenu, objets) in [
+        ("même objet", simple, [&[("Fm0", 1)][..], &[("Fm0", 1)]]),
+        (
+            "un seul commun",
+            double,
+            [&[("A", 1), ("B", 1)], &[("A", 2), ("B", 1)]],
+        ),
+        (
+            "noms échangés",
+            double,
+            [&[("A", 1), ("B", 2)], &[("A", 2), ("B", 1)]],
+        ),
+        ("objet introuvable", simple, [&[("Fm0", 1)], &[]]),
+        (
+            "autre opérateur",
+            "/Fm0 Do 0 0 9 9 re f",
+            [&[("Fm0", 1)], &[("Fm0", 2)]],
+        ),
+        (
+            "texte caché",
+            "/Fm0 Do (SECRET) gs",
+            [&[("Fm0", 1)], &[("Fm0", 2)]],
+        ),
+        (
+            "commentaire",
+            "/Fm0 Do % SECRET",
+            [&[("Fm0", 1)], &[("Fm0", 2)]],
+        ),
+    ] {
+        verifier_refus(nom, scans(contenu, objets));
+    }
+}
+
+#[test]
+fn emballage_compte_dans_l_emplacement() {
+    // Les objets diffèrent, mais le contenu commun qui suit n'est plus au même endroit
+    let commun = "0 0 9 9 re f";
+    let pdf = deux_pages([&["q 2 0 0 2 0 0 cm /X gs", commun], &["q /X gs", commun]]);
+    verifier_refus("emballages différents", pdf);
 }

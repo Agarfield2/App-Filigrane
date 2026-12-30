@@ -36,10 +36,12 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 - calques ;
 - champ visible sans apparence à jour, ou case à cocher sans état enregistré ;
 - contenu commun à une page retirée, si le cadre ou les contenus qui le précèdent diffèrent
-  (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté ;
+  (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté, ainsi
+  qu'un petit contenu qui affiche un objet différent sur chaque page, comme pour les scans ;
 - dictionnaire de symboles JBIG2 commun à une image retirée ;
 - glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
-- contenu mal formé, ou de plus de 16 Mo par page une fois décompressé.
+- contenu mal formé, de plus de 16 Mo par page une fois décompressé, ou dont une seule opération
+  réunit environ un million de valeurs.
 
 **Limites connues, non détectées :**
 

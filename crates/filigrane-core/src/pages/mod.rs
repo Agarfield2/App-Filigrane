@@ -6,15 +6,17 @@
 //! PDF est refusé.
 
 mod annotations;
+mod lecture;
 mod original;
 
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use lopdf::content::Content;
+use lopdf::content::Operation;
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use self::lecture::parcourir;
 use self::original::{examiner, Original};
 use crate::document::ouvrir_octets;
 use crate::rendu_simple::sans_protection;
@@ -23,11 +25,8 @@ use crate::{Erreur, Moteur};
 /// Pages à garder, numérotées à partir de zéro.
 pub type Pages = BTreeSet<u32>;
 
-/// Contenu décodé d'une page, ou d'un seul formulaire. `lopdf` peut occuper plus de
-/// cent fois cette taille en le lisant.
+/// Contenu décodé d'une page, ou d'un seul formulaire.
 const CONTENU_MAX: usize = 16 * 1024 * 1024;
-/// Un tableau imbriqué coûte le plus cher : plusieurs centaines d'octets pour `[]`.
-const TABLEAUX_MAX: usize = 500_000;
 /// Place des noms retenus pour tout le document, en octets.
 const NOMS_MAX: usize = 64 * 1024 * 1024;
 
@@ -243,7 +242,7 @@ impl Nettoyage {
             page.set("Annots", gardees);
         }
 
-        let cites = noms_cites(self.contenu(&page)?)?;
+        let cites = noms_cites(&self.contenu(&page)?)?;
         self.citer(&mut parcours, id, &cites.noms)?;
         while let Some((flux, appelant)) = parcours.a_lire.pop() {
             if !parcours.lus.insert((flux, appelant)) {
@@ -295,7 +294,7 @@ impl Nettoyage {
         if let Some(cites) = self.cites.get(&id) {
             return Ok(cites.clone());
         }
-        let cites = Rc::new(noms_cites(decoder(self.flux(id)?, CONTENU_MAX)?)?);
+        let cites = Rc::new(noms_cites(&decoder(self.flux(id)?, CONTENU_MAX)?)?);
         self.poids += cites.poids;
         if self.poids > NOMS_MAX {
             return Err(Erreur::PagesImpossibles);
@@ -552,16 +551,7 @@ struct Cites {
 ///
 /// Chaque opérateur ne cherche que dans sa catégorie : une police et l'image
 /// d'une autre page peuvent porter le même nom.
-fn noms_cites(mut contenu: Vec<u8>) -> Result<Cites, Erreur> {
-    if contenu.iter().filter(|c| **c == b'[').count() > TABLEAUX_MAX {
-        return Err(Erreur::PagesImpossibles);
-    }
-    // Lues une par une, car les garder toutes demande beaucoup de mémoire. Mais la
-    // lecture s'arrête en silence à la première erreur : elle doit atteindre ce repère
-    const REPERE: &str = "FinDuContenu";
-    contenu.push(b'\n');
-    contenu.extend(REPERE.as_bytes());
-
+fn noms_cites(contenu: &[u8]) -> Result<Cites, Erreur> {
     let mut cites = Cites {
         noms: HashSet::new(),
         image: false,
@@ -570,11 +560,13 @@ fn noms_cites(mut contenu: Vec<u8>) -> Result<Cites, Erreur> {
     for couleur in COULEURS_PAR_DEFAUT {
         cites.ajouter("ColorSpace", couleur.as_bytes())?;
     }
-    let mut complet = false;
-    for operation in Content::decode_iter(&contenu) {
-        let operation = operation.map_err(refus)?;
+    parcourir(contenu, &mut |operation| cites.lire(operation))?;
+    Ok(cites)
+}
+
+impl Cites {
+    fn lire(&mut self, operation: &Operation) -> Result<(), Erreur> {
         let operandes = &operation.operands;
-        complet = operation.operator == REPERE && operandes.is_empty();
         let categorie = match operation.operator.as_str() {
             "Do" => "XObject",
             "Tf" => "Font",
@@ -589,22 +581,16 @@ fn noms_cites(mut contenu: Vec<u8>) -> Result<Cites, Erreur> {
                 let [Object::Stream(image)] = operandes.as_slice() else {
                     return Err(Erreur::PagesImpossibles);
                 };
-                cites.image_en_ligne(&image.dict)?;
-                continue;
+                return self.image_en_ligne(&image.dict);
             }
-            _ => continue,
+            _ => return Ok(()),
         };
-        if let Some(nom) = operandes.iter().rev().find_map(|o| o.as_name().ok()) {
-            cites.ajouter(categorie, nom)?;
+        match operandes.iter().rev().find_map(|o| o.as_name().ok()) {
+            Some(nom) => self.ajouter(categorie, nom),
+            None => Ok(()),
         }
     }
-    if !complet {
-        return Err(Erreur::PagesImpossibles);
-    }
-    Ok(cites)
-}
 
-impl Cites {
     fn ajouter(&mut self, categorie: &'static str, nom: &[u8]) -> Result<(), Erreur> {
         if self.noms.insert((categorie, nom.to_vec())) {
             self.poids += nom.len() + 100;

@@ -6,6 +6,7 @@ use std::hash::{Hash, Hasher};
 
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
+use super::lecture::parcourir;
 use super::{decoder, heriter, morceaux, refus, Pages, CONTENU_MAX};
 use crate::Erreur;
 
@@ -104,58 +105,116 @@ fn images_jbig2(doc: &Document) -> Result<Vec<ImageJbig2>, Erreur> {
 /// retirées. Il n'est accepté que placé exactement pareil, comme un en-tête.
 fn refuser_planches(doc: &Document, garder: &Pages, total: u32) -> Result<(), Erreur> {
     let mut lus = HashMap::new();
+    let mut pages = Vec::new();
+    let mut taille = 0;
+    for id in doc.page_iter() {
+        let usages = usages(doc, id, &mut lus)?;
+        taille += usages.iter().map(|u| 1 + u.objets.len()).sum::<usize>();
+        if taille > USAGES_MAX {
+            return Err(Erreur::PagesImpossibles);
+        }
+        pages.push(usages);
+    }
+    // Un emballage dont un objet manque, même sur une seule page, compte comme un
+    // dessin sur toutes
+    let douteux: HashSet<u64> = pages
+        .iter()
+        .flatten()
+        .filter(|u| u.objets.contains(&None))
+        .map(|u| u.contenu)
+        .collect();
+
     let mut gardes = Vec::new();
     let mut retires = Placements::new();
-    let mut pages = 0;
-    for id in doc.page_iter() {
-        let placements = placements(doc, id, &mut lus)?;
-        if garder.contains(&pages) {
-            gardes.push(placements);
-        } else {
-            for (contenu, places) in placements {
-                retires.entry(contenu).or_default().extend(places);
+    for (numero, usages) in (0u32..).zip(&pages) {
+        let mut placements = Placements::new();
+        for usage in usages {
+            let doute = douteux.contains(&usage.contenu).then_some(None);
+            for objet in usage.objets.iter().copied().chain(doute) {
+                let cle = (usage.contenu, objet);
+                placements.entry(cle).or_default().insert(usage.place);
             }
         }
-        pages += 1;
+        if garder.contains(&numero) {
+            gardes.push(placements);
+        } else {
+            for (cle, places) in placements {
+                retires.entry(cle).or_default().extend(places);
+            }
+        }
     }
-    let planche = gardes.iter().flatten().any(|(contenu, places)| {
+    let planche = gardes.iter().flatten().any(|(cle, places)| {
         retires
-            .get(contenu)
+            .get(cle)
             .is_some_and(|ailleurs| !ailleurs.is_subset(places))
     });
-    if pages != total || planche {
+    if pages.len() != total as usize || planche {
         return Err(Erreur::PagesImpossibles);
     }
     Ok(())
 }
 
-/// Pour chaque contenu, par son empreinte, les empreintes de ses emplacements.
-type Placements = HashMap<u64, HashSet<u64>>;
+/// Flux de contenu examinés dans tout le document, un même flux comptant à chaque
+/// page.
+const USAGES_MAX: usize = 1_000_000;
+/// Taille maximale d'un simple emballage, en octets : au-delà, c'est un dessin.
+const EMBALLAGE_MAX: usize = 4096;
 
-/// Contenus d'une page, sauf les flux qui ne dessinent rien. L'emplacement réunit
-/// le cadre de la page et tous les flux qui précèdent, même ceux-là.
-fn placements(
+/// Emplacements de chaque contenu, ou de chaque objet affiché par un emballage.
+type Placements = HashMap<(u64, Option<ObjectId>), HashSet<u64>>;
+
+/// Un flux de contenu, là où une page l'utilise.
+struct Usage {
+    /// Empreinte du contenu décodé.
+    contenu: u64,
+    /// Empreinte du cadre de la page et de tous les flux qui précèdent.
+    place: u64,
+    /// Ce qui doit différer d'une page à l'autre : les objets affichés par un
+    /// simple emballage. `None` pour un dessin, ou un objet introuvable.
+    objets: Vec<Option<ObjectId>>,
+}
+
+/// Empreinte d'un flux, et noms des objets affichés si c'est un simple emballage.
+type Lu = (u64, Option<Vec<Vec<u8>>>);
+
+fn usages(
     doc: &Document,
     id: ObjectId,
-    lus: &mut HashMap<ObjectId, (u64, bool)>,
-) -> Result<Placements, Erreur> {
+    lus: &mut HashMap<ObjectId, Lu>,
+) -> Result<Vec<Usage>, Erreur> {
     let mut page = doc.get_dictionary(id).map_err(refus)?.clone();
     heriter(doc, &mut page)?;
     let media = cotes(doc, &page, b"MediaBox")?;
     let rogne = cotes(doc, &page, b"CropBox")?.or(media);
+    let xobjets = page
+        .get_deref(b"Resources", doc)
+        .and_then(Object::as_dict)
+        .and_then(|r| r.get_deref(b"XObject", doc))
+        .and_then(Object::as_dict)
+        .ok();
+    let trouver = |nom: &Vec<u8>| {
+        let (id, objet) = doc.dereference(xobjets?.get(nom).ok()?).ok()?;
+        objet.as_stream().ok().and(id)
+    };
 
-    let mut resultat = Placements::new();
+    let mut resultat = Vec::new();
     let mut place = empreinte(&(media, rogne));
     for (id, flux) in morceaux(doc, &page)? {
-        let (contenu, dessine) = *lus.entry(id).or_insert_with(|| {
+        let (contenu, appels) = lus.entry(id).or_insert_with(|| {
             let octets = clair(flux);
             let utile = octets.trim_ascii();
-            (empreinte(utile), !neutre(utile))
+            (empreinte(utile), emballage(utile))
         });
-        if dessine {
-            resultat.entry(contenu).or_default().insert(place);
-        }
-        place = empreinte(&(place, contenu));
+        let objets = match appels {
+            Some(noms) => noms.iter().map(trouver).collect(),
+            None => vec![None],
+        };
+        resultat.push(Usage {
+            contenu: *contenu,
+            place,
+            objets,
+        });
+        place = empreinte(&(place, *contenu));
     }
     Ok(resultat)
 }
@@ -178,15 +237,27 @@ fn cotes(doc: &Document, page: &Dictionary, cle: &[u8]) -> Result<Option<[u32; 4
     Ok(Some(coins.map(|c| (c + 0.0).to_bits())))
 }
 
-/// Un simple emballage, comme `q` ou `Q`, est commun à beaucoup de pages.
-fn neutre(contenu: &[u8]) -> bool {
-    contenu
-        .split(u8::is_ascii_whitespace)
-        .filter(|mot| !mot.is_empty())
-        .all(|mot| {
-            matches!(mot, b"q" | b"Q" | b"cm")
-                || mot.iter().all(|c| c.is_ascii_digit() || b"+-.".contains(c))
-        })
+/// Noms des objets affichés par un simple emballage, comme `q /Fm0 Do Q`, commun à
+/// beaucoup de pages. `None` si le flux contient autre chose.
+fn emballage(contenu: &[u8]) -> Option<Vec<Vec<u8>>> {
+    // Un commentaire peut contenir n'importe quel texte
+    if contenu.len() > EMBALLAGE_MAX || contenu.contains(&b'%') {
+        return None;
+    }
+    let mut noms = Vec::new();
+    let lecture = parcourir(contenu, &mut |operation| {
+        let operandes = operation.operands.as_slice();
+        match (operation.operator.as_str(), operandes) {
+            ("q" | "Q", []) | ("gs", [Object::Name(_)]) => Ok(()),
+            ("cm", [_, _, _, _, _, _]) if operandes.iter().all(|o| o.as_float().is_ok()) => Ok(()),
+            ("Do", [Object::Name(nom)]) => {
+                noms.push(nom.clone());
+                Ok(())
+            }
+            _ => Err(Erreur::PagesImpossibles),
+        }
+    });
+    lecture.is_ok().then_some(noms)
 }
 
 /// Contenu décodé, ou tel quel si `lopdf` ne sait pas le décoder.
