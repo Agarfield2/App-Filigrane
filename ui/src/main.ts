@@ -1,7 +1,7 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, ChoixPages, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  type Zone, ChoixPages, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, basculer, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
   nombreOuRien, manquant, nombreZones, reprendrePages, reprendreZones, resumer, reunionActive,
 } from "./etat";
 import { creerVue } from "./vue";
@@ -199,7 +199,6 @@ const choixPages = new ChoixPages({ definir: api.definirPages, lister: api.liste
 /** Page pour laquelle le champ a été écrit. */
 let cleChamp: string | null = null;
 
-const toutes = (f: Fichier) => Array.from({ length: f.pages }, (_, i) => i);
 const estGardee = (f: Fichier, numero: number) => f.gardees?.includes(numero) ?? true;
 const pagesInvalides = () => fichiers.find((f) => brouillons.has(f.id))?.nom ?? null;
 
@@ -242,9 +241,9 @@ function saisirPages(): void {
 function basculerPage(garder: boolean): void {
   const fichier = fichiers.find((f) => f.id === actif);
   if (!fichier) return;
-  const autres = (fichier.gardees ?? toutes(fichier)).filter((n) => n !== page);
-  const pages = garder ? [...autres, page].sort((a, b) => a - b) : autres;
-  if (pages.length > 0) changerPages(fichier, pages);
+  const pages = basculer(fichier, page, garder, brouillons.has(fichier.id));
+  if (pages) changerPages(fichier, pages);
+  else afficher();
 }
 
 /** Récrit le champ : une saisie invalide telle quelle, sinon le choix au propre. */
@@ -272,15 +271,14 @@ function afficherPages(usage: Usage): void {
   const nombre = fichier.gardees?.length ?? fichier.pages;
   vue.retiree(!gardee, ici);
   champ("garder-page").checked = gardee;
-  // Il faut garder au moins une page
-  champ("garder-page").disabled = occupe || (gardee && nombre === 1);
+  const invalide = brouillons.has(fichier.id);
+  champ("garder-page").disabled = occupe || basculer(fichier, page, !gardee, invalide) === null;
 
   const saisie = champ("pages-gardees");
   // Jamais pendant la frappe, sauf si le champ parle maintenant d'une autre page
   if (document.activeElement !== saisie || cleChamp !== ici) ecrireChamp(fichier);
   cleChamp = ici;
   saisie.disabled = occupe;
-  const invalide = brouillons.has(fichier.id);
   saisie.setAttribute("aria-invalid", String(invalide));
   $("pages-compte").textContent = invalide ? "" : `${nombre} sur ${fichier.pages}`;
   const erreur = invalide ? aidePages(fichier.pages) : "";

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
 import {
-  type Fichier, ChoixPages, DernierSeulement, Envois, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  type Fichier, ChoixPages, DernierSeulement, Envois, aidePages, basculer, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
   nombreOuRien, nombreZones, prochainZoom, reprendrePages, reprendreZones, resumer, reunionActive, situer, tracer,
 } from "./etat";
 import page from "../index.html?raw";
@@ -229,6 +229,20 @@ describe("pages à garder", () => {
     expect(aidePages(6)).toBe("Ce PDF a 6 pages : écris par exemple 1-2, 5.");
     expect(aidePages(3)).toBe("Ce PDF a 3 pages : écris par exemple 1-2.");
     expect(aidePages(2)).toBe("Ce PDF a 2 pages : écris par exemple 1.");
+  });
+  test("la case retire ou remet une page", () => {
+    const f = fichier({ pages: 3 });
+    expect(basculer(f, 1, false, false)).toEqual([0, 2]);
+    expect(basculer({ ...f, gardees: [2] }, 0, true, false)).toEqual([0, 2]);
+  });
+  test("la case ne retire pas la dernière page gardée", () => {
+    expect(basculer(fichier({ pages: 3, gardees: [1] }), 1, false, false)).toBeNull();
+  });
+  test("la case n'agit pas tant que la saisie est à corriger", () => {
+    const f = fichier({ pages: 6 });
+    // « 1-2, 9 » est affiché : l'ancien choix, sans la page 3, ne doit pas s'appliquer
+    expect(basculer(f, 2, false, true)).toBeNull();
+    expect(basculer({ ...f, gardees: [0, 1] }, 2, true, true)).toBeNull();
   });
   test("une saisie invalide bloque Protéger", () => {
     expect(blocage({ ...base, pagesInvalides: "avis.pdf" })).toBe("Corrige les pages à garder de avis.pdf.");

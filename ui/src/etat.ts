@@ -147,6 +147,18 @@ export function ecrirePages(gardees: number[] | null, total: number): string {
   return suites.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}-${b + 1}`)).join(", ");
 }
 
+/**
+ * Pages gardées après un clic sur « Garder cette page », ou `null` si la case ne doit rien faire :
+ * il faut garder au moins une page, et une saisie à corriger ne s'annule pas en silence.
+ */
+export function basculer(f: Fichier, page: number, garder: boolean, aCorriger: boolean): number[] | null {
+  if (aCorriger) return null;
+  const gardees = f.gardees ?? Array.from({ length: f.pages }, (_, i) => i);
+  const autres = gardees.filter((n) => n !== page);
+  const pages = garder ? [...autres, page].sort((a, b) => a - b) : autres;
+  return pages.length > 0 ? pages : null;
+}
+
 export function aidePages(total: number): string {
   const exemple = total >= 5 ? "1-2, 5" : total > 2 ? "1-2" : "1";
   return `Ce PDF a ${total} pages : écris par exemple ${exemple}.`;
