@@ -62,6 +62,8 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
   passe et les zones masquées ne sont jamais enregistrés.
 - L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. L'application
   lui coupe l'accès à Internet. S'il manque, l'installateur le télécharge chez Microsoft.
+- Si l'affichage plante, aucun rapport n'est envoyé à Microsoft. Celui que Windows garde sur le
+  PC est effacé au lancement suivant de Filigrane.
 - Si ton dossier est synchronisé (OneDrive, Google Drive…), ce service met lui-même
   tes fichiers en ligne.
 

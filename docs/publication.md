@@ -40,6 +40,11 @@ charger. Elles ne sont pas documentées par Microsoft et peuvent changer : véri
 `msedgewebview2.exe` de Filigrane n'a de connexion extérieure. Un seul lancement ne suffit pas,
 la connexion est intermittente.
 
+Refaire ce contrôle en faisant planter WebView2 : ouvrir l'application avec
+`--remote-debugging-port=9333` dans la même variable, puis envoyer `Page.crash` et, à un autre
+lancement, `Browser.crash` par ce port. Sans le réglage de `src-tauri/src/fenetre.rs`, le processus
+`crashpad-handler` se connecte aussitôt à Microsoft pour envoyer un rapport.
+
 ## Mettre PDFium à jour
 
 PDFium lit des fichiers qui peuvent être piégés : le mettre à jour à chaque version de

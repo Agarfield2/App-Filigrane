@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod commandes;
+mod fenetre;
 
 use std::path::Path;
 
@@ -34,6 +35,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(commandes::Application { session })
+        .setup(|app| fenetre::ouvrir(app))
         .on_window_event(|fenetre, evenement| {
             let WindowEvent::DragDrop(depot) = evenement else {
                 return;
