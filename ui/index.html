@@ -44,6 +44,12 @@
           <span id="numero"></span>
           <button type="button" id="suivante" aria-label="Page suivante">▶</button>
         </nav>
+        <div id="zones" role="group" aria-label="Zones masquées" hidden>
+          <span id="zones-nombre"></span>
+          <button type="button" id="repeter-pages" class="discret">Répéter sur toutes les pages</button>
+          <button type="button" id="repeter-fichiers" class="discret">Répéter sur tous les fichiers</button>
+          <button type="button" id="effacer-zones" class="discret">Tout effacer</button>
+        </div>
       </section>
     </main>
 
@@ -73,6 +79,11 @@
         <p id="avertissement" class="note" hidden>
           Le texte du PDF reste sélectionnable, mais ce filigrane s'enlève facilement. Le PDF garde
           aussi ses métadonnées et ses pièces jointes. Pour une pièce d'identité, choisis l'autre option.
+        </p>
+
+        <p id="zones-bloquees" class="note" role="status" hidden>
+          <span></span>
+          <button type="button" id="effacer-toutes" class="discret">Effacer toutes les zones</button>
         </p>
 
         <details id="avance">

@@ -1,7 +1,7 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, DernierSeulement, Envois, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, resumer,
+  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones, resumer,
 } from "./etat";
 import { creerVue } from "./vue";
 
@@ -138,6 +138,48 @@ function changerZones(zones: Zone[]): void {
   rafraichirApercu();
 }
 
+/** Répète ou efface des zones, une fois les tracés précédents reçus par le moteur. */
+function agirSurZones(action: () => Promise<Fichier[]>): void {
+  zonesFigees = true;
+  resultats.clear();
+  afficher();
+  envois.ajouter(async () => {
+    try {
+      recevoir(await action());
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      throw erreur;
+    } finally {
+      zonesFigees = false;
+      afficher();
+      rafraichirApercu();
+    }
+  });
+}
+
+function repeter(portee: "pages" | "fichiers"): void {
+  if (actif === null) return;
+  const [id, numero] = [actif, page];
+  agirSurZones(async () => {
+    const { fichiers: liste, ignores } = await api.repeterZones(id, numero, portee);
+    informer(bilanRepetition(ignores));
+    return liste;
+  });
+}
+
+function afficherZones(usage: Usage): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  const ici = fichier?.zones[page]?.length ?? 0;
+  const figees = occupe || zonesFigees;
+  $("zones").hidden = usage === "interne" || !fichier || nombreZones(fichier) === 0;
+  $("zones-nombre").textContent = `${ici || "Aucune"} zone${ici > 1 ? "s" : ""} sur cette page`;
+  $("repeter-pages").hidden = !fichier || fichier.pages < 2;
+  $("repeter-fichiers").hidden = fichiers.length < 2;
+  champ("repeter-pages").disabled = champ("repeter-fichiers").disabled = figees || ici === 0;
+  champ("effacer-zones").disabled = champ("effacer-toutes").disabled = figees;
+  $("zones-bloquees").hidden = usage === "identite" || !fichiers.some((f) => nombreZones(f) > 0);
+}
+
 let minuterie: number | undefined;
 
 function rafraichirApercu(delai = 0): void {
@@ -241,6 +283,7 @@ function afficherReglages(): void {
   document.querySelectorAll<HTMLElement>(".interne").forEach((e) => (e.hidden = usage !== "interne"));
   document.querySelectorAll<HTMLElement>(".identite").forEach((e) => (e.hidden = usage !== "identite"));
   if (usage === "interne") vue.masquage(false);
+  afficherZones(usage);
   if (actif === null) {
     vue.zones([], "", false);
   } else {
@@ -393,6 +436,14 @@ $("ouvrir").addEventListener("click", () => tenter(api.ouvrirDossier));
 $("a-propos").addEventListener("click", () => $<HTMLDialogElement>("infos").showModal());
 $("fermer").addEventListener("click", () => $<HTMLDialogElement>("infos").close());
 $("licences").addEventListener("click", () => tenter(api.voirLicences));
+$("zones-bloquees").querySelector("span")!.textContent = ZONES_BLOQUEES;
+$("repeter-pages").addEventListener("click", () => repeter("pages"));
+$("repeter-fichiers").addEventListener("click", () => repeter("fichiers"));
+$("effacer-zones").addEventListener("click", () => {
+  const id = actif;
+  if (id !== null) agirSurZones(() => api.effacerZones(id));
+});
+$("effacer-toutes").addEventListener("click", () => agirSurZones(() => api.effacerZones(null)));
 $("precedente").addEventListener("click", () => selectionner(actif, page - 1));
 $("suivante").addEventListener("click", () => selectionner(actif, page + 1));
 document.querySelectorAll<HTMLElement>("[data-choisir]").forEach((bouton) => {

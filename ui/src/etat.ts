@@ -43,6 +43,10 @@ export interface Bilan {
   annule: boolean;
 }
 
+/** Ce qui empêche « Autre PDF » tant qu'il reste des zones. */
+export const ZONES_BLOQUEES =
+  "Les zones masquées demandent le choix « Pièce d'identité, justificatif ». Reviens à ce choix ou efface-les.";
+
 interface Situation {
   fichiers: Fichier[];
   saisie: Saisie;
@@ -56,7 +60,7 @@ export function blocage({ fichiers, saisie, usage, logo }: Situation): string | 
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
   // Photos comprises : leurs zones ne doivent pas se perdre sans prévenir
   if (usage === "interne" && fichiers.some((f) => nombreZones(f) > 0)) {
-    return "Les zones masquées demandent le choix « Pièce d'identité, justificatif ». Reviens à ce choix ou efface-les.";
+    return ZONES_BLOQUEES;
   }
   if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
   if (!compatibles.some((f) => f.etat === "pret")) {
@@ -165,6 +169,12 @@ export function resumer(b: Bilan): string {
   if (b.echecs > 0) parties.push(accorder(b.echecs, "échec"));
   if (b.ignores > 0) parties.push(`${accorder(b.ignores, "photo")} ignorée${b.ignores > 1 ? "s" : ""}`);
   return `${b.annule ? "Annulé. " : ""}${parties.join(", ")}.`;
+}
+
+export function bilanRepetition(ignores: number): string {
+  const s = ignores > 1 ? "s" : "";
+  const laisses = `${ignores} fichier${s} laissé${s} de côté (page absente ou fichier non ouvert). `;
+  return `${ignores > 0 ? laisses : ""}Vérifie chaque page avant d'envoyer.`;
 }
 
 /** Zooms proposés ; 1 montre la page entière. */

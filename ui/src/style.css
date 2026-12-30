@@ -16,7 +16,7 @@
 [hidden] { display: none !important; }
 body {
   margin: 0; height: 100vh; padding: 14px; gap: 12px;
-  display: grid; grid-template-rows: auto minmax(180px, 1fr) auto;
+  display: grid; grid-template-rows: auto minmax(270px, 1fr) auto;
   background: var(--fond); color: var(--texte); user-select: none;
 }
 h1 { font-size: 15px; margin: 0; }
@@ -57,6 +57,8 @@ label { color: var(--faible); }
 #depot span { color: var(--faible); }
 .survol #depot { border-color: var(--bleu); border-style: solid; background: var(--carte); }
 
+/* Les boutons des zones prennent leur place sous la page, pas sur elle */
+body:has(#zones:not([hidden])) { grid-template-rows: auto minmax(340px, 1fr) auto; }
 main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; min-height: 0; }
 .liste, .apercu { display: flex; flex-direction: column; min-height: 0; }
 .titre { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
@@ -111,6 +113,7 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
   background: var(--carte); color: var(--texte);
 }
 #pages { display: flex; justify-content: center; align-items: center; gap: 12px; padding-top: 8px; }
+#zones { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 0 8px; padding-top: 4px; }
 #numero { min-width: 60px; text-align: center; font-variant-numeric: tabular-nums; }
 
 form { display: grid; gap: 12px; }

@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
 import {
-  type Fichier, DernierSeulement, Envois, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
+  type Fichier, DernierSeulement, Envois, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
   prochainZoom, resumer, tracer,
 } from "./etat";
 import page from "../index.html?raw";
@@ -158,4 +158,14 @@ describe("envois des zones", () => {
     expect(suivant).toHaveBeenCalledOnce();
     await expect(envois.attendre()).resolves.toBeUndefined();
   });
+});
+
+test("après une répétition, demande de vérifier et compte les fichiers laissés de côté", () => {
+  expect(bilanRepetition(0)).toBe("Vérifie chaque page avant d'envoyer.");
+  expect(bilanRepetition(1)).toBe(
+    "1 fichier laissé de côté (page absente ou fichier non ouvert). Vérifie chaque page avant d'envoyer.",
+  );
+  expect(bilanRepetition(2)).toBe(
+    "2 fichiers laissés de côté (page absente ou fichier non ouvert). Vérifie chaque page avant d'envoyer.",
+  );
 });
