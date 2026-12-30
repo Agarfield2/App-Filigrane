@@ -605,6 +605,70 @@ fn planche_decoupee_refusee() {
     }
 }
 
+/// Deux pages au même cadre : pour chacune, les contenus dans l'ordre. Les mêmes
+/// textes sont un même flux.
+fn deux_pages(contenus: [&[&str]; 2]) -> Vec<u8> {
+    let mut doc = nouveau();
+    let mut connus = std::collections::HashMap::new();
+    let pages = contenus.map(|textes| {
+        let morceaux: Vec<Object> = textes
+            .iter()
+            .map(|t| {
+                let ajouter = || doc.add_object(flux(dictionary! {}, *t));
+                (*connus.entry(t.to_string()).or_insert_with(ajouter)).into()
+            })
+            .collect();
+        dictionary! { "Contents" => morceaux }
+    });
+    assembler(doc, pages.to_vec(), dictionary! {})
+}
+
+#[test]
+fn planche_decalee_refusee() {
+    let planche = "BT /F1 24 Tf 50 100 Td (PUBLIC-1) Tj 200 0 Td (SECRET-2) Tj ET";
+    let propre = "BT /F1 12 Tf 20 20 Td (TEXTE-1) Tj ET";
+    for (nom, pages) in [
+        (
+            "décalage",
+            [
+                &["q 1 0 0 1 0 0 cm", planche, "Q"][..],
+                &["q 1 0 0 1 -200 0 cm", planche, "Q"],
+            ],
+        ),
+        (
+            "décalage d'une seule page",
+            [&[planche], &["1 0 0 1 -200 0 cm", planche]],
+        ),
+        (
+            "ordre différent",
+            [
+                &["2 0 0 2 0 0 cm", "1 0 0 1 9 0 cm", planche],
+                &["1 0 0 1 9 0 cm", "2 0 0 2 0 0 cm", planche],
+            ],
+        ),
+        ("contenu propre avant", [&[propre, planche], &[planche]]),
+        // Montrée une fois par la page gardée, mais aussi décalée par l'autre
+        (
+            "deux emplacements",
+            [&[planche], &[planche, "1 0 0 1 -200 0 cm", planche]],
+        ),
+    ] {
+        verifier_refus(nom, deux_pages(pages));
+    }
+}
+
+#[test]
+fn en_tete_en_premier_accepte() {
+    let en_tete = "0 0 1 rg 0 180 200 20 re f";
+    let texte = |n| format!("BT /F1 12 Tf 20 20 Td (TEXTE-{n}) Tj ET");
+    let pdf = deux_pages([&[en_tete, &texte(1)], &[en_tete, &texte(2)]]);
+    let copie = extraire(pdf, &[0]).unwrap();
+    assert!(contient(&copie, "TEXTE-1") && !contient(&copie, "TEXTE-2"));
+    // Deux pages entièrement identiques, avec un contenu répété
+    let motif = &[en_tete, "1 0 0 1 0 -50 cm", en_tete];
+    assert!(extraire(deux_pages([motif, motif]), &[0]).is_ok());
+}
+
 #[test]
 fn en_tete_partage_accepte() {
     // Même cadre pour l'en-tête commun ; seuls `q` et `Q` sont communs à la troisième page

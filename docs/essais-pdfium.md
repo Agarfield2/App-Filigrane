@@ -35,7 +35,8 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 
 - calques ;
 - champ visible sans apparence à jour, ou case à cocher sans état enregistré ;
-- contenu commun à une page retirée dont le cadre est différent (planche découpée en pages) ;
+- contenu commun à une page retirée, si le cadre ou les contenus qui le précèdent diffèrent
+  (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté ;
 - dictionnaire de symboles JBIG2 commun à une image retirée ;
 - glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
 - contenu mal formé, ou de plus de 16 Mo par page une fois décompressé.
@@ -44,5 +45,6 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 
 - Une même grande image, ou un même formulaire, placé différemment sur chaque page. Rien ne le
   distingue d'un logo : la partie hors de la page gardée reste dans le fichier.
-- Une planche dont les pages ont le même cadre, mais déplacent le contenu commun avec `cm`.
+- Une planche recopiée en entier dans chaque page, avec le décalage écrit dans le même flux : les
+  flux ne sont alors plus identiques.
 - Une police incorporée garde la forme des caractères de tout le document, mais pas son texte.
