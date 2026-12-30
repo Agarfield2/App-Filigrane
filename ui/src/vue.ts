@@ -17,6 +17,8 @@ export interface Vue {
    */
   zones(liste: Zone[], cle: string, modifiable: boolean): void;
   masquage(actif: boolean): void;
+  /** Grise la page `cle` si elle est retirée du résultat. Sans effet sur une autre page visible. */
+  retiree(oui: boolean, cle: string): void;
 }
 
 const $ = <E extends HTMLElement>(id: string) => document.getElementById(id) as E;
@@ -41,6 +43,9 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
   /** Page réellement visible, `null` sans image. */
   let visible: string | null = null;
   let adresse: string | null = null;
+
+  /** Page à griser, `null` si la page choisie est gardée. */
+  let cleRetiree: string | null = null;
 
   let enMasquage = false;
   let liste: Zone[] = [];
@@ -70,6 +75,9 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
 
   function afficher(): void {
     feuille.hidden = visible === null;
+    const grisee = visible !== null && visible === cleRetiree;
+    feuille.classList.toggle("retiree", grisee);
+    $("page-retiree").hidden = !grisee;
     valeur.textContent = `${Math.round(zoom * 100)} %`;
     valeur.disabled = visible === null || zoom === 1;
     moins.disabled = visible === null || zoom === PALIERS[0];
@@ -264,6 +272,10 @@ export function creerVue(actions: { surZoom(): void; surZones(zones: Zone[]): vo
       dessinerZones();
     },
     masquage: basculer,
+    retiree(oui, cle) {
+      cleRetiree = oui ? cle : null;
+      afficher();
+    },
     zoom: () => zoom,
     remettreZoom() {
       zoom = 1;

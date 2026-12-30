@@ -1,8 +1,8 @@
 import * as api from "./api";
 import {
   type Apparence, type Fichier, type Saisie, type Usage,
-  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, manquant, nombreZones,
-  reprendreZones, resumer, reunionActive,
+  type Zone, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  nombreOuRien, manquant, nombreZones, reprendrePages, reprendreZones, resumer, reunionActive,
 } from "./etat";
 import { creerVue } from "./vue";
 
@@ -183,6 +183,108 @@ function afficherZones(usage: Usage): void {
   $("zones-bloquees").hidden = usage === "identite" || !fichiers.some((f) => nombreZones(f) > 0);
 }
 
+// ---------- Pages gardées ----------
+
+/** Saisies invalides, par fichier. Elles bloquent « Protéger ». */
+const brouillons = new Map<number, string>();
+/** Dernier choix envoyé pour chaque fichier : un échec plus ancien ne le remplace pas. */
+const derniersChoix = new Map<number, symbol>();
+/** Page pour laquelle le champ a été écrit. */
+let cleChamp: string | null = null;
+
+const toutes = (f: Fichier) => Array.from({ length: f.pages }, (_, i) => i);
+const estGardee = (f: Fichier, numero: number) => f.gardees?.includes(numero) ?? true;
+const pagesInvalides = () => fichiers.find((f) => brouillons.has(f.id))?.nom ?? null;
+
+function noterPages(id: number, gardees: number[] | null): void {
+  fichiers = fichiers.map((f) => (f.id === id ? { ...f, gardees } : f));
+}
+
+/** Affiche le choix tout de suite, puis le confie au moteur. */
+function changerPages({ id, pages: total }: Fichier, pages: number[]): void {
+  const envoi = Symbol();
+  derniersChoix.set(id, envoi);
+  brouillons.delete(id);
+  noterPages(id, pages.length === total ? null : pages);
+  resultats.clear();
+  envois.ajouter(async () => {
+    try {
+      await api.definirPages(id, pages);
+    } catch (erreur) {
+      informer(api.lireErreur(erreur), true);
+      const connu = (await api.lister()).find((f) => f.id === id);
+      // Après l'attente : un choix plus récent a pu être fait
+      if (connu && derniersChoix.get(id) === envoi) noterPages(id, connu.gardees);
+      afficher();
+      throw erreur;
+    }
+  });
+  afficher();
+}
+
+function saisirPages(): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  if (!fichier) return;
+  const texte = champ("pages-gardees").value;
+  const pages = lirePages(texte, fichier.pages);
+  if (pages) {
+    changerPages(fichier, pages);
+  } else {
+    brouillons.set(fichier.id, texte);
+    resultats.clear();
+    afficher();
+  }
+}
+
+function basculerPage(garder: boolean): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  if (!fichier) return;
+  const autres = (fichier.gardees ?? toutes(fichier)).filter((n) => n !== page);
+  const pages = garder ? [...autres, page].sort((a, b) => a - b) : autres;
+  if (pages.length > 0) changerPages(fichier, pages);
+}
+
+/** Récrit le champ : une saisie invalide telle quelle, sinon le choix au propre. */
+function ecrireChamp(fichier: Fichier): void {
+  const texte = brouillons.get(fichier.id) ?? ecrirePages(fichier.gardees, fichier.pages);
+  if (champ("pages-gardees").value !== texte) champ("pages-gardees").value = texte;
+}
+
+function quitterChamp(): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  if (fichier) ecrireChamp(fichier);
+}
+
+function afficherPages(usage: Usage): void {
+  const fichier = fichiers.find((f) => f.id === actif);
+  $("pages-avertissement").hidden = usage !== "interne" || fichiers.every((f) => f.gardees === null);
+  $("choix-pages").hidden = !fichier || fichier.pages < 2;
+  if (!fichier) {
+    cleChamp = null;
+    vue.retiree(false, "");
+    return;
+  }
+  const ici = cle(fichier.id, page);
+  const gardee = estGardee(fichier, page);
+  const nombre = fichier.gardees?.length ?? fichier.pages;
+  vue.retiree(!gardee, ici);
+  champ("garder-page").checked = gardee;
+  // Il faut garder au moins une page
+  champ("garder-page").disabled = occupe || (gardee && nombre === 1);
+
+  const saisie = champ("pages-gardees");
+  // Jamais pendant la frappe, sauf si le champ parle maintenant d'une autre page
+  if (document.activeElement !== saisie || cleChamp !== ici) ecrireChamp(fichier);
+  cleChamp = ici;
+  saisie.disabled = occupe;
+  const invalide = brouillons.has(fichier.id);
+  saisie.setAttribute("aria-invalid", String(invalide));
+  $("pages-compte").textContent = invalide ? "" : `${nombre} sur ${fichier.pages}`;
+  const erreur = invalide ? aidePages(fichier.pages) : "";
+  // Récrire le même texte le ferait relire à chaque touche
+  if ($("pages-erreur").textContent !== erreur) $("pages-erreur").textContent = erreur;
+}
+
 let minuterie: number | undefined;
 
 function rafraichirApercu(delai = 0): void {
@@ -191,7 +293,7 @@ function rafraichirApercu(delai = 0): void {
     const fichier = fichiers.find((f) => f.id === actif);
     const saisie = lireSaisie();
     const usage = lireUsage();
-    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo, reunir: false }) : null;
+    const raison = fichier ? blocage({ fichiers: [fichier], saisie, usage, logo, reunir: false, pagesInvalides: null }) : null;
     if (!fichier || fichier.etat !== "pret" || raison) {
       apercus.oublier();
       vue.vider(fichier?.message ?? raison ?? "L'aperçu apparaîtra ici.");
@@ -223,7 +325,9 @@ function detail(f: Fichier): HTMLElement {
   if (f.photo && lireUsage() === "interne") {
     return creer("small", { textContent: "Photo : ignorée, ce choix n'accepte que les PDF" });
   }
-  const nature = f.photo ? "Photo" : `${f.pages} page${f.pages > 1 ? "s" : ""}`;
+  if (brouillons.has(f.id)) return creer("small", { textContent: "Pages à garder : à corriger", className: "erreur" });
+  const nombre = f.gardees?.length ?? f.pages;
+  const nature = f.photo ? "Photo" : `${nombre} page${nombre > 1 ? "s" : ""}${f.gardees ? ` sur ${f.pages}` : ""}`;
   const zones = nombreZones(f);
   const masquees = zones > 0 ? ` · ${zones} zone${zones > 1 ? "s" : ""} masquée${zones > 1 ? "s" : ""}` : "";
   return creer("small", { textContent: nature + masquees });
@@ -324,6 +428,7 @@ function afficherReglages(): void {
   document.querySelectorAll<HTMLElement>(".identite").forEach((e) => (e.hidden = usage !== "identite"));
   if (usage === "interne") vue.masquage(false);
   afficherZones(usage);
+  afficherPages(usage);
   if (actif === null) {
     vue.zones([], "", false);
   } else {
@@ -336,7 +441,7 @@ function afficherReglages(): void {
   champ("reunir").disabled = occupe;
   const reunir = enReunion();
   $("reunion-manquant").textContent = (reunir && manquant(fichiers)) || "";
-  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo, reunir });
+  const raison = blocage({ fichiers, saisie: lireSaisie(), usage, logo, reunir, pagesInvalides: pagesInvalides() });
   champ("proteger").disabled = occupe || raison !== null;
   champ("proteger").title = raison ?? "";
   $<HTMLFieldSetElement>("reglages").disabled = occupe;
@@ -373,8 +478,14 @@ function selectionner(id: number | null, numero = 0): void {
 function recevoir(liste: Fichier[]): void {
   const connus = new Set(fichiers.map((f) => f.id));
   const nouveau = liste.find((f) => !connus.has(f.id));
-  // Cette liste a pu partir du moteur avant le dernier changement de zones
-  fichiers = reprendreZones(liste, fichiers);
+  // Cette liste a pu partir du moteur avant le dernier changement de zones ou de pages
+  fichiers = reprendrePages(reprendreZones(liste, fichiers), fichiers);
+  const restants = new Set(liste.map((f) => f.id));
+  for (const id of connus) {
+    if (restants.has(id)) continue;
+    brouillons.delete(id);
+    derniersChoix.delete(id);
+  }
   if (nouveau) selectionner(nouveau.id);
   else if (!liste.some((f) => f.id === actif)) selectionner(liste[0]?.id ?? null);
   else afficher();
@@ -396,7 +507,7 @@ async function proteger(): Promise<void> {
   let pages = 0;
   const nom = (id: number) => fichiers.find((f) => f.id === id)?.nom ?? "";
   try {
-    // Jamais de résultat auquel il manquerait une zone tracée
+    // Jamais de résultat auquel il manquerait une zone tracée ou un choix de pages
     await envois.attendre();
     const reunir = enReunion();
     const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir ? fichiers.map((f) => f.id) : null, (p) => {
@@ -497,6 +608,11 @@ $("effacer-zones").addEventListener("click", () => {
 $("effacer-toutes").addEventListener("click", () => agirSurZones(() => api.effacerZones(null)));
 $("precedente").addEventListener("click", () => selectionner(actif, page - 1));
 $("suivante").addEventListener("click", () => selectionner(actif, page + 1));
+$("garder-page").addEventListener("change", () => basculerPage(champ("garder-page").checked));
+$("pages-gardees").addEventListener("input", saisirPages);
+// « change » pour Entrée ; « blur » aussi, car le choix a pu être refusé depuis
+$("pages-gardees").addEventListener("change", quitterChamp);
+$("pages-gardees").addEventListener("blur", quitterChamp);
 document.querySelectorAll<HTMLElement>("[data-choisir]").forEach((bouton) => {
   const quoi = bouton.dataset.choisir as api.Quoi;
   bouton.addEventListener("click", () => tenter(async () => {

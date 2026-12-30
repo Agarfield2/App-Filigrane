@@ -59,6 +59,8 @@ label { color: var(--faible); }
 
 /* Les boutons des zones prennent leur place sous la page, pas sur elle */
 body:has(#zones:not([hidden])) { grid-template-rows: auto minmax(340px, 1fr) auto; }
+body:has(#choix-pages:not([hidden])) { grid-template-rows: auto minmax(310px, 1fr) auto; }
+body:has(#choix-pages:not([hidden])):has(#zones:not([hidden])) { grid-template-rows: auto minmax(380px, 1fr) auto; }
 main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; min-height: 0; }
 .liste, .apercu { display: flex; flex-direction: column; min-height: 0; }
 .titre { display: flex; justify-content: space-between; align-items: center; min-height: 34px; }
@@ -97,6 +99,11 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
 }
 #feuille:active { cursor: grabbing; }
 #page { display: block; width: 100%; height: 100%; }
+.retiree #page { opacity: .3; filter: grayscale(1); }
+#page-retiree {
+  position: absolute; top: 12px; left: 50%; transform: translateX(-50%); padding: 4px 12px;
+  border: 1px solid var(--trait); border-radius: 6px; background: var(--carte); font-weight: 600; pointer-events: none;
+}
 #masquer { margin-right: auto; }
 #masquer[aria-pressed="true"] { background: var(--bleu); border-color: var(--bleu); color: var(--sur-bleu); }
 .masquage #feuille, .masquage #feuille:active { cursor: crosshair; }
@@ -118,6 +125,14 @@ main { display: grid; grid-template-columns: minmax(230px, 32%) 1fr; gap: 12px; 
   background: var(--carte); color: var(--texte);
 }
 #pages { display: flex; justify-content: center; align-items: center; gap: 12px; padding-top: 8px; }
+#choix-pages { display: flex; justify-content: center; align-items: center; gap: 8px; padding-top: 4px; }
+#choix-pages label { white-space: nowrap; }
+#pages-gardees { width: 130px; flex: none; }
+#pages-gardees[aria-invalid="true"] { border-color: var(--rouge); }
+#pages-compte { color: var(--faible); white-space: nowrap; }
+#pages-compte:empty, #pages-erreur:empty { display: none; }
+/* Deux petites lignes tiennent dans la hauteur du champ : la page ne bouge pas pendant la frappe */
+#pages-erreur { color: var(--rouge); font-size: 12px; line-height: 1.25; }
 #zones { display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 0 8px; padding-top: 4px; }
 #numero { min-width: 60px; text-align: center; font-variant-numeric: tabular-nums; }
 

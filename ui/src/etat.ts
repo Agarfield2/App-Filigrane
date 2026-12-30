@@ -14,6 +14,8 @@ export interface Fichier {
   message: string | null;
   /** Zones de chaque page, numérotée dès 0. */
   zones: Record<number, Zone[]>;
+  /** Pages gardées, triées et numérotées dès 0 ; `null` : toutes. */
+  gardees: number[] | null;
 }
 
 export interface Saisie {
@@ -56,6 +58,8 @@ interface Situation {
   logo: boolean;
   /** Voir `reunionActive`. */
   reunir: boolean;
+  /** Nom du premier fichier dont la saisie des pages est à corriger. */
+  pagesInvalides: string | null;
 }
 
 /** Vrai si le prochain traitement donnera un seul PDF. */
@@ -72,7 +76,7 @@ export function manquant(fichiers: Fichier[]): string | null {
 }
 
 /** Explique ce qui manque pour protéger, ou `null` si tout est prêt. */
-export function blocage({ fichiers, saisie, usage, logo, reunir }: Situation): string | null {
+export function blocage({ fichiers, saisie, usage, logo, reunir, pagesInvalides }: Situation): string | null {
   if (fichiers.length === 0) return "Ajoute un fichier pour commencer.";
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
   // Photos comprises : leurs zones ne doivent pas se perdre sans prévenir
@@ -82,6 +86,7 @@ export function blocage({ fichiers, saisie, usage, logo, reunir }: Situation): s
   if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
   const absent = reunir ? manquant(fichiers) : null;
   if (absent) return absent;
+  if (pagesInvalides !== null) return `Corrige les pages à garder de ${pagesInvalides}.`;
   if (!compatibles.some((f) => f.etat === "pret")) {
     return compatibles.some((f) => f.etat === "mot_de_passe")
       ? "Saisis le mot de passe du PDF."
@@ -99,6 +104,52 @@ export const nombreZones = (f: Fichier) =>
 export function reprendreZones(liste: Fichier[], source: Fichier[]): Fichier[] {
   const connues = new Map(source.map((f) => [f.id, f.zones]));
   return liste.map((f) => ({ ...f, zones: connues.get(f.id) ?? f.zones }));
+}
+
+/** `liste`, avec les pages gardées de `source` pour les fichiers qu'elle connaît. */
+export function reprendrePages(liste: Fichier[], source: Fichier[]): Fichier[] {
+  const connues = new Map(source.map((f) => [f.id, f.gardees]));
+  return liste.map((f) => {
+    const gardees = connues.get(f.id);
+    // `null` est un choix : toutes les pages
+    return gardees === undefined ? f : { ...f, gardees };
+  });
+}
+
+/**
+ * « 1-2, 5 » donne [0, 1, 4] : numéros dès 0, triés, sans doublon. Un texte vide garde toutes
+ * les pages. `null` si la saisie est invalide.
+ */
+export function lirePages(texte: string, total: number): number[] | null {
+  if (texte.trim() === "") return Array.from({ length: total }, (_, i) => i);
+  const pages = new Set<number>();
+  for (const partie of texte.split(",")) {
+    const lue = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(partie);
+    if (!lue) return null;
+    const debut = Number(lue[1]);
+    const fin = Number(lue[2] ?? lue[1]);
+    // Avant de parcourir l'intervalle : il peut être immense
+    if (debut < 1 || fin > total || debut > fin) return null;
+    for (let n = debut; n <= fin; n++) pages.add(n - 1);
+  }
+  return [...pages].sort((a, b) => a - b);
+}
+
+/** L'inverse de `lirePages`, au propre : « 1-2, 5 ». */
+export function ecrirePages(gardees: number[] | null, total: number): string {
+  if (gardees === null) return total > 1 ? `1-${total}` : "1";
+  const suites: [number, number][] = [];
+  for (const page of gardees) {
+    const derniere = suites[suites.length - 1];
+    if (derniere && derniere[1] === page - 1) derniere[1] = page;
+    else suites.push([page, page]);
+  }
+  return suites.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}-${b + 1}`)).join(", ");
+}
+
+export function aidePages(total: number): string {
+  const exemple = total >= 5 ? "1-2, 5" : total > 2 ? "1-2" : "1";
+  return `Ce PDF a ${total} pages : écris par exemple ${exemple}.`;
 }
 
 export interface Point { x: number; y: number }

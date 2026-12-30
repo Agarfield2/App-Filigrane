@@ -1,16 +1,16 @@
 /// <reference types="vite/client" />
 import { describe, expect, test, vi } from "vitest";
 import {
-  type Fichier, DernierSeulement, Envois, bilanRepetition, blocage, dateAffichee, dateDuJour, nombreOuRien, nombreZones,
-  prochainZoom, reprendreZones, resumer, reunionActive, situer, tracer,
+  type Fichier, DernierSeulement, Envois, aidePages, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
+  nombreOuRien, nombreZones, prochainZoom, reprendrePages, reprendreZones, resumer, reunionActive, situer, tracer,
 } from "./etat";
 import page from "../index.html?raw";
 
 const fichier = (surcharge: Partial<Fichier> = {}): Fichier => ({
-  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, zones: {}, ...surcharge,
+  id: 1, nom: "a.pdf", photo: false, pages: 1, etat: "pret", message: null, zones: {}, gardees: null, ...surcharge,
 });
 const saisie = { motif: "Location", destinataire: "", date: "29/12/2026", libre: "" };
-const base = { fichiers: [fichier()], saisie, usage: "identite" as const, logo: false, reunir: false };
+const base = { fichiers: [fichier()], saisie, usage: "identite" as const, logo: false, reunir: false, pagesInvalides: null };
 
 describe("blocage du bouton Protéger", () => {
   test("rien à signaler quand tout est prêt", () => {
@@ -206,5 +206,40 @@ describe("réunir en un seul PDF", () => {
     );
     expect(resumer({ ...b, echecs: 1 }, true)).toBe("Aucun PDF créé.");
     expect(resumer({ ...b, annule: true }, true)).toBe("Annulé. Aucun PDF créé.");
+  });
+});
+
+describe("pages à garder", () => {
+  test.each([
+    ["1-2, 5", [0, 1, 4]], ["5, 1,2", [0, 1, 4]], [" 2 - 3 ", [1, 2]], ["1,1,1-2", [0, 1]],
+    ["", [0, 1, 2, 3, 4, 5]], ["6", [5]],
+    ["0", null], ["9", null], ["3-1", null], ["1-9", null], ["a", null], ["1,,2", null], ["1-", null], ["1.5", null],
+    ["1-999999999999", null],
+  ])("lire « %s » sur 6 pages", (texte, attendu) => expect(lirePages(texte, 6)).toEqual(attendu));
+
+  test("les numéros se rangent comme des nombres", () => {
+    expect(lirePages("10, 9, 2", 12)).toEqual([1, 8, 9]);
+  });
+  test("écrire les pages", () => {
+    expect(ecrirePages([0, 1, 4], 6)).toBe("1-2, 5");
+    expect(ecrirePages([0, 2, 4], 6)).toBe("1, 3, 5");
+    expect(ecrirePages(null, 6)).toBe("1-6");
+  });
+  test("aide", () => {
+    expect(aidePages(6)).toBe("Ce PDF a 6 pages : écris par exemple 1-2, 5.");
+    expect(aidePages(3)).toBe("Ce PDF a 3 pages : écris par exemple 1-2.");
+    expect(aidePages(2)).toBe("Ce PDF a 2 pages : écris par exemple 1.");
+  });
+  test("une saisie invalide bloque Protéger", () => {
+    expect(blocage({ ...base, pagesInvalides: "avis.pdf" })).toBe("Corrige les pages à garder de avis.pdf.");
+  });
+  test("une liste reçue garde le choix affiché", () => {
+    const liste = [fichier({ pages: 3 }), fichier({ id: 2, pages: 3 })];
+    const recue = reprendrePages(liste, [fichier({ pages: 3, gardees: [1] })]);
+    expect(recue.map((f) => f.gardees)).toEqual([[1], null]);
+  });
+  test("une liste en retard ne remet pas un choix annulé", () => {
+    const recue = reprendrePages([fichier({ pages: 3, gardees: [1] })], [fichier({ pages: 3 })]);
+    expect(recue[0]!.gardees).toBeNull();
   });
 });
