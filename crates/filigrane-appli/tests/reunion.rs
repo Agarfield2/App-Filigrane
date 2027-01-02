@@ -177,3 +177,15 @@ fn refuse_une_liste_differente_de_l_ecran() {
     let bilan = s.proteger(&reglages(), Some(&ids), &mut |_| {}).unwrap();
     assert_eq!(bilan.reussis, 3);
 }
+
+#[test]
+fn dossier_impossible_annonce_qu_aucun_pdf_n_est_cree() {
+    let (d, _, s, ids) = session(&[("a4.pdf", "a.pdf"), ("a4.pdf", "b.pdf")]);
+    // Un fichier à la place du dossier
+    s.choisir(Choix::Sortie, Some(d.path().join("a.pdf")));
+    let erreur = s
+        .proteger(&reglages(), Some(&ids), &mut |_| {})
+        .unwrap_err();
+    assert!(erreur.texte.starts_with("Aucun PDF créé. "), "{erreur:?}");
+    assert!(resultats(d.path()).is_empty());
+}

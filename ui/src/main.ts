@@ -1,6 +1,6 @@
 import * as api from "./api";
 import {
-  type Apparence, type Fichier, type Saisie, type Usage,
+  type Apparence, type Bilan, type Fichier, type Saisie, type Usage,
   type Zone, ChoixPages, DernierSeulement, Envois, ZONES_BLOQUEES, aidePages, basculer, bilanRepetition, blocage, dateAffichee, dateDuJour, ecrirePages, lirePages,
   nombreOuRien, manquant, nombreZones, reprendrePages, reprendreZones, resumer, reunionActive,
 } from "./etat";
@@ -494,9 +494,13 @@ function recevoir(liste: Fichier[]): void {
 
 // ---------- Traitement ----------
 
+/** « Annuler » a été demandé pendant le traitement en cours. */
+let annulation = false;
+
 async function proteger(): Promise<void> {
   if (occupe || champ("proteger").disabled) return;
   occupe = true;
+  annulation = false;
   resultats.clear();
   $("ouvrir").hidden = true;
   informer("Préparation…");
@@ -511,7 +515,12 @@ async function proteger(): Promise<void> {
     // Jamais de résultat auquel il manquerait une zone tracée ou un choix de pages
     await envois.attendre();
     const reunir = enReunion();
-    const bilan = await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir ? fichiers.map((f) => f.id) : null, (p) => {
+    let commence = false;
+    const rien: Bilan = { reussis: 0, echecs: 0, ignores: 0, annule: true, reuni: null };
+    const bilan = annulation ? rien : await api.proteger({ saisie: lireSaisie(), apparence: lireApparence() }, reunir ? fichiers.map((f) => f.id) : null, (p) => {
+      // Le moteur oublie une annulation reçue avant qu'il commence
+      if (annulation && !commence) void api.annuler();
+      commence = true;
       switch (p.type) {
         case "debut":
           pages = p.pages;
@@ -592,6 +601,7 @@ $("reunir").addEventListener("change", () => {
 });
 $("vider").addEventListener("click", () => tenter(async () => recevoir(await api.vider())));
 $("annuler").addEventListener("click", () => tenter(async () => {
+  annulation = true;
   informer("Annulation…");
   await api.annuler();
 }));

@@ -541,7 +541,11 @@ impl Session {
                 NOM_REUNION,
                 &self.annuler,
                 &mut suivre,
-            )?;
+            )
+            .map_err(|erreur| {
+                let message = Message::from(erreur);
+                Message::nouveau(message.code, format!("Aucun PDF créé. {}", message.texte))
+            })?;
             let mut bilan = BilanVu {
                 reussis: 0,
                 echecs: 0,
