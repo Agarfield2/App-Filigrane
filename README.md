@@ -1,136 +1,137 @@
 # Filigrane
 
-Application Windows gratuite qui ajoute un filigrane sur tes PDF et tes photos
-avant de les envoyer : pièce d'identité, justificatif, dossier de location…
+A free Windows app that adds a watermark to your PDFs and photos before you send them:
+ID documents, supporting documents, rental applications…
 
-**Tout se passe sur ton ordinateur. Aucun document n'est envoyé en ligne.**
+**Everything happens on your computer. No document is ever sent online.**
 
-Ce n'est pas un outil officiel. Le rendu reprend la méthode publiée par
-[DossierFacile](https://github.com/MTES-MCT/DossierFacile-Backend), un service public français.
+This is not an official tool. The rendering follows the method published by
+[DossierFacile](https://github.com/MTES-MCT/DossierFacile-Backend), a French public service.
 
-## Installer
+The app itself is in French. This page gives the French labels you will see on screen, with
+their meaning.
 
-1. Télécharge le fichier `Filigrane_…-setup.exe` depuis la page
-   [Releases](https://github.com/Agarfield2/App-Filigrane/releases).
-2. Ouvre-le et suis les étapes. Aucun droit administrateur n'est nécessaire.
+## Install
 
-Il faut Windows 10 ou 11 en 64 bits.
+1. Download the `Filigrane_…-setup.exe` file from the
+   [Releases](https://github.com/Agarfield2/App-Filigrane/releases) page.
+2. Open it and follow the steps. No administrator rights are needed.
 
-**Windows affiche « Windows a protégé votre ordinateur » ?** L'application n'est pas
-signée. Vérifie que le fichier vient bien de la page Releases, puis clique sur
-*Informations complémentaires* et *Exécuter quand même*.
+You need 64-bit Windows 10 or 11.
 
-## Utiliser
+**Does Windows say "Windows protected your PC"?** The app is not signed. Check that the file
+really comes from the Releases page, then click *More info* and *Run anyway*.
 
-1. Dépose tes fichiers ou un dossier dans la fenêtre, ou clique sur la zone de dépôt.
-2. Indique le destinataire et le motif. La date du jour est déjà remplie : tu peux la changer
-   ou l'effacer.
-3. Si une information ne regarde pas le destinataire (numéro de sécurité sociale, IBAN…), clique
-   sur **Masquer une zone** et trace un rectangle dessus. Tu peux le répéter sur les autres pages
-   ou les autres fichiers : vérifie alors chaque page.
-4. Pour n'envoyer que certaines pages d'un PDF, écris leurs numéros dans **Pages à garder**, par
-   exemple `1-2, 5`, ou décoche **Garder cette page** sous l'aperçu.
-5. Pour envoyer un seul fichier (recto et verso d'une carte, dossier complet…), coche **Réunir en
-   un seul PDF** et range les fichiers avec ▲ et ▼.
-6. Contrôle l'aperçu, en zoomant si besoin (Ctrl + molette), puis clique sur **Protéger**.
+## Use
 
-Depuis l'Explorateur, sur un PDF, un JPG ou un PNG :
+1. Drop your files or a folder into the window, or click the drop area.
+2. Fill in the recipient (**Destinataire**) and the purpose (**Motif**). Today's date is already
+   filled in: you can change it or clear it.
+3. If some information is none of the recipient's business (social security number, IBAN…), click
+   **Masquer une zone** (hide an area) and draw a rectangle over it. You can repeat it on the other
+   pages or the other files: if you do, check every page.
+4. To send only some pages of a PDF, type their numbers in **Pages à garder** (pages to keep), for
+   example `1-2, 5`, or untick **Garder cette page** (keep this page) below the preview.
+5. To send a single file (both sides of a card, a complete application…), tick **Réunir en un seul
+   PDF** (merge into one PDF) and order the files with ▲ and ▼.
+6. Check the preview, zooming in if needed (Ctrl + mouse wheel), then click **Protéger** (protect).
 
-- **Maj + clic droit**, puis **Protéger avec Filigrane** (sous Windows 10, un clic droit suffit) ;
-- ou clic droit, **Ouvrir avec**, puis **Filigrane**.
+From File Explorer, on a PDF, JPG or PNG:
 
-Les fichiers rejoignent la fenêtre déjà ouverte. Au-delà de 15 fichiers, Windows peut masquer le
-raccourci : dépose plutôt le dossier dans la fenêtre. Avant de réunir des fichiers ouverts ainsi,
-vérifie leur ordre. Si Windows demande quelle application utiliser, ne choisis pas *Toujours* :
-Filigrane deviendrait l'application par défaut.
+- **Shift + right-click**, then **Protéger avec Filigrane** (on Windows 10, a right-click is enough);
+- or right-click, **Open with**, then **Filigrane**.
 
-Le résultat s'enregistre à côté de l'original : `carte.pdf` donne `carte_filigrane.pdf`.
-Des fichiers réunis donnent `dossier_filigrane.pdf`, à côté du premier. Si l'un d'eux échoue, aucun
-PDF n'est créé : un dossier incomplet pourrait passer pour complet.
-L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
+The files are added to the window that is already open. Beyond 15 files, Windows may hide the
+shortcut: drop the folder into the window instead. Before merging files opened this way, check
+their order. If Windows asks which app to use, do not choose *Always*: Filigrane would become the
+default app.
 
-| | Pièce d'identité, justificatif | Autre PDF (contrat, devis, cours…) |
+The result is saved next to the original: `carte.pdf` becomes `carte_filigrane.pdf`.
+Merged files become `dossier_filigrane.pdf`, next to the first one. If one of them fails, no PDF is
+created: an incomplete file could pass for a complete one.
+The original is never modified and no earlier result is overwritten.
+
+| | **Pièce d'identité, justificatif** (ID or supporting document) | **Autre PDF** (other PDF: contract, quote, course notes…) |
 |---|---|---|
-| Fichiers | PDF, JPG, PNG | PDF |
-| Texte du document | plus sélectionnable | toujours sélectionnable |
-| Auteur, pièces jointes, texte caché, liens, scripts | retirés | **conservés** ; si des pages sont retirées, seuls restent le texte caché et les liens web |
-| Masquer une zone | oui, l'information est absente du résultat | non |
-| Retirer le filigrane | difficile sur une carte ou une photo, **plus facile sur du texte noir** | facile |
+| Files | PDF, JPG, PNG | PDF |
+| Document text | no longer selectable | still selectable |
+| Author, attachments, hidden text, links, scripts | removed | **kept**; if pages are removed, only hidden text and web links remain |
+| Hide an area | yes, the information is absent from the result | no |
+| Removing the watermark | hard on a card or a photo, **easier on black text** | easy |
 
-## Vie privée
+## Privacy
 
-- L'application n'envoie rien et ne contient ni compte, ni publicité, ni statistiques.
-- Seuls les réglages d'aspect sont retenus. Le destinataire, le motif, les mots de
-  passe, les zones masquées et les pages choisies ne sont jamais enregistrés.
-- L'affichage utilise Microsoft WebView2, déjà présent sur la plupart des PC. L'application
-  lui coupe l'accès à Internet. S'il manque, l'installateur le télécharge chez Microsoft.
-- Si l'affichage plante, aucun rapport n'est envoyé à Microsoft. Celui que Windows garde sur le
-  PC est effacé au lancement suivant de Filigrane.
-- Si ton dossier est synchronisé (OneDrive, Google Drive…), ce service met lui-même
-  tes fichiers en ligne.
+- The app sends nothing and has no account, no ads and no analytics.
+- Only the appearance settings are remembered. The recipient, the purpose, passwords, hidden
+  areas and chosen pages are never saved.
+- The display uses Microsoft WebView2, already present on most PCs. The app cuts off its Internet
+  access. If it is missing, the installer downloads it from Microsoft.
+- If the display crashes, no report is sent to Microsoft. The one Windows keeps on the PC is
+  deleted the next time Filigrane starts.
+- If your folder is synchronised (OneDrive, Google Drive…), that service itself puts your files
+  online.
 
-## Limites
+## Limits
 
-- Un filigrane décourage la réutilisation d'un document, sans la rendre impossible.
-- Sur un document en texte noir (fiche de paie, avis d'imposition…), un simple réglage de
-  luminosité peut effacer le filigrane. Coche **Renforcer pour un document en texte noir** :
-  deux lignes sur cinq passent en noir plein et résistent. Contrôle l'aperçu, car elles
-  peuvent gêner la lecture d'un montant.
-- Des copies du même document avec des textes différents (autre destinataire, autre date)
-  peuvent être combinées pour le rendre illisible. À une même personne, renvoie le même
-  fichier plutôt que d'en créer un nouveau.
-- Masquer une zone n'agit que sur le résultat : l'original garde tout, et le nom du fichier peut
-  lui aussi contenir une information.
-- Une information masquée peut se trouver ailleurs sur la page : QR code, code-barres, bande de
-  lecture d'une carte d'identité. Masque-les aussi.
-- Le filigrane peut recouvrir un QR code : vérifie qu'il se scanne encore.
-- Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
-- N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
-- Un PDF dont une page est illisible est refusé en entier.
-- Un filigrane qui ne tient pas en entier sur une page est refusé : raccourcis le texte ou réduis la
-  taille.
-- Si tu retires des pages en « Autre PDF » :
-  - les signets, les liens entre pages, les pièces jointes, les scripts et les propriétés du PDF
-    (auteur, titre…) sont retirés ;
-  - les champs de formulaire restent visibles, mais ne peuvent plus être remplis ;
-  - certains PDF sont refusés par prudence : PDF à calques, certains formulaires vierges, très
-    grands plans vectoriels, certains scans compressés, grande image étalée sur plusieurs
-    pages (page web imprimée en PDF). Garde alors toutes les pages, ou choisis « Pièce
-    d'identité, justificatif » ;
-  - ce qu'une page gardée contient sans le montrer peut rester dans le fichier, par exemple la
-    partie rognée d'une image, ou une planche recopiée en entier sur chaque page ;
-  - une police partagée peut révéler quels caractères le document entier utilise, pas son texte.
+- A watermark discourages the reuse of a document, but does not make it impossible.
+- On a document in black text (payslip, tax notice…), a simple brightness adjustment can erase the
+  watermark. Tick **Renforcer pour un document en texte noir** (reinforce for a document in black
+  text): two lines out of five become solid black and resist. Check the preview, because they can
+  make an amount hard to read.
+- Copies of the same document with different texts (another recipient, another date) can be
+  combined to make the watermark unreadable. For the same person, send the same file again rather
+  than creating a new one.
+- Hiding an area only affects the result: the original keeps everything, and the file name may
+  also contain information.
+- Hidden information may appear elsewhere on the page: QR code, barcode, machine-readable zone of
+  an ID card. Hide those too.
+- The watermark may cover a QR code: check that it still scans.
+- A password-protected PDF gives a result **without** a password.
+- Only open files you trust: a malicious PDF can make the app close.
+- A PDF with an unreadable page is rejected as a whole.
+- A watermark that does not fit entirely on a page is rejected: shorten the text or reduce its
+  size.
+- If you remove pages with **Autre PDF**:
+  - bookmarks, links between pages, attachments, scripts and the PDF properties (author, title…)
+    are removed;
+  - form fields stay visible, but can no longer be filled in;
+  - some PDFs are rejected as a precaution: PDFs with layers, some blank forms, very large vector
+    drawings, some compressed scans, a large image spread over several pages (a web page printed
+    to PDF). In that case, keep all the pages, or choose **Pièce d'identité, justificatif**;
+  - what a kept page contains without showing it may remain in the file, for example the cropped
+    part of an image, or a large sheet copied in full onto every page;
+  - a shared font may reveal which characters the whole document uses, but not its text.
 
-  Pour un document sensible, choisis « Pièce d'identité, justificatif » : seul ce qui est visible
-  est gardé.
-- L'arabe, l'hébreu et les emojis ne peuvent pas servir de texte de filigrane.
+  For a sensitive document, choose **Pièce d'identité, justificatif**: only what is visible is
+  kept.
+- Arabic, Hebrew and emojis cannot be used as watermark text.
 
-## Développer
+## Develop
 
-Le moteur est en Rust, la fenêtre utilise [Tauri](https://tauri.app).
+The engine is written in Rust, and the window uses [Tauri](https://tauri.app).
 
-| Dossier | Rôle |
+| Folder | Role |
 |---|---|
-| `crates/filigrane-core` | moteur : lecture, rendu, écriture |
-| `crates/filigrane-appli` | logique de l'application, sans fenêtre |
-| `crates/filigrane-cli` | ligne de commande |
-| `src-tauri`, `ui` | fenêtre et interface |
-| `reference` | script Python d'origine et images de comparaison |
+| `crates/filigrane-core` | engine: reading, rendering, writing |
+| `crates/filigrane-appli` | application logic, without a window |
+| `crates/filigrane-cli` | command line |
+| `src-tauri`, `ui` | window and interface |
+| `reference` | original Python script and comparison images |
 
-Il faut [Rust](https://rustup.rs) et Node.js 22, puis :
+You need [Rust](https://rustup.rs) and Node.js 22, then:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File outils\pdfium.ps1   # PDFium, version vérifiée
+powershell -ExecutionPolicy Bypass -File outils\pdfium.ps1   # PDFium, verified version
 npm install
 npm run build
-node outils\licences.mjs      # liste des licences, incluse dans l'application
-npm run tauri dev             # lancer l'application
-cargo test --workspace        # tests du moteur
-npm test                      # tests de l'interface
-npm run tauri build           # créer l'installateur
+node outils\licences.mjs      # list of licences, included in the app
+npm run tauri dev             # start the app
+cargo test --workspace        # engine tests
+npm test                      # interface tests
+npm run tauri build           # create the installer
 ```
 
-En ligne de commande :
+On the command line:
 
 ```powershell
 $env:PDFIUM_DIR = "vendor\pdfium"
@@ -138,11 +139,11 @@ cargo run -p filigrane-cli -- carte.pdf -t "Location - Agence Dupont"
 cargo run -p filigrane-cli -- --help
 ```
 
-Contrairement au script d'origine, `--unique` n'écrit pas en gras : une seule police est incorporée.
+Unlike the original script, `--unique` does not write in bold: only one font is embedded.
 
-Avec la version GNU de Rust, il faut un GCC récent (MSYS2) en tête du PATH.
+With the GNU version of Rust, a recent GCC (MSYS2) must come first in the PATH.
 
 ## Licence
 
-[MIT](LICENSE). Les composants utilisés gardent leur propre licence : voir *À propos*,
-puis *Licences des composants*, dans l'application.
+[MIT](LICENSE). The components used keep their own licences: see *À propos* (about), then
+*Licences des composants* (component licences), in the app.

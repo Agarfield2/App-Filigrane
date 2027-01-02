@@ -1,54 +1,50 @@
-# Publier une version
+# Publishing a version
 
-1. Mettre le même numéro dans `Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`
-   et la fenêtre « À propos » (`ui/index.html`).
-   Ne pas publier un installateur construit sur un PC personnel : le programme contient
-   des chemins de dossiers, dont le nom d'utilisateur.
-2. Attendre que les vérifications GitHub réussissent, puis récupérer l'artefact
-   `installateur-windows`.
-3. L'essayer sur un Windows **sans outils de développement** : installation sans droits
-   administrateur, un PDF, une photo, un PDF avec mot de passe, puis désinstallation.
-   Essayer aussi « Protéger avec Filigrane » (Maj + clic droit) sur deux fichiers, et
-   « Ouvrir avec ». La CI contrôle les clés du registre, pas ce que l'Explorateur affiche.
-4. Créer la Release avec l'installateur et `SHA256SUMS.txt`.
+1. Put the same number in `Cargo.toml`, `package.json`, `src-tauri/tauri.conf.json`
+   and the "À propos" (about) window (`ui/index.html`).
+   Do not publish an installer built on a personal PC: the program contains folder paths,
+   including the user name.
+2. Wait for the GitHub checks to succeed, then download the `installateur-windows` artifact.
+3. Try it on a Windows machine **without development tools**: installation without administrator
+   rights, a PDF, a photo, a PDF with a password, then uninstallation.
+   Also try "Protéger avec Filigrane" (Shift + right-click) on two files, and "Open with".
+   The CI checks the registry keys, not what File Explorer displays.
+4. Create the release with the installer and `SHA256SUMS.txt`.
 
-## Signature
+## Signing
 
-L'installateur n'est pas signé : Windows SmartScreen peut afficher un avertissement.
+The installer is not signed: Windows SmartScreen may show a warning.
 
-[SignPath Foundation](https://signpath.org/terms) signe gratuitement des projets open
-source, sur dossier. D'après ses conditions, consultées en décembre 2026, il faut
-notamment un dépôt public, une licence open source, une construction automatisée depuis
-ce dépôt, l'authentification à deux facteurs et une page décrivant la politique de
-signature. Le certificat est au nom de SignPath Foundation. Relire les conditions avant
-de postuler, une fois une première version publiée.
+[SignPath Foundation](https://signpath.org/terms) signs open source projects for free, on
+application. According to its terms, as read in December 2026, this requires among other things a
+public repository, an open source licence, an automated build from that repository, two-factor
+authentication and a page describing the signing policy. The certificate is in the name of
+SignPath Foundation. Read the terms again before applying, once a first version has been published.
 
-## Contrôle réseau
+## Network check
 
-À refaire à chaque mise à jour de Tauri : lancer l'application avec la variable
-`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--log-net-log=C:\chemin\reseau.json`, protéger un
-fichier, fermer. Le journal ne doit contenir que `tauri.localhost` et `ipc.localhost`,
-et aucun événement `SOCKET_BYTES_SENT` ou `UDP_BYTES_SENT`. `UDP_CONNECT` seul est normal :
-Chromium regarde si le PC a l'IPv6, sans rien envoyer.
+To be repeated at every Tauri update: start the app with the variable
+`WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--log-net-log=C:\path\network.json`, protect a file, close.
+The log must contain only `tauri.localhost` and `ipc.localhost`, and no `SOCKET_BYTES_SENT` or
+`UDP_BYTES_SENT` event. `UDP_CONNECT` alone is normal: Chromium checks whether the PC has IPv6,
+without sending anything.
 
-`--host-resolver-rules` ne couvre pas WebRTC, que ferme `--webrtc-ip-handling-policy`.
+`--host-resolver-rules` does not cover WebRTC, which `--webrtc-ip-handling-policy` blocks.
 
-Ce journal ne voit pas tout : le module de compte Microsoft de WebView2 (`oneauth.dll`) se
-connecte par Windows, sans passer par Chromium. Les options `ms…OneAuth…` l'empêchent de se
-charger. Elles ne sont pas documentées par Microsoft et peuvent changer : vérifier aussi, avec
-`netstat -ano`, sur une dizaine de lancements d'une minute, qu'aucun processus
-`msedgewebview2.exe` de Filigrane n'a de connexion extérieure. Un seul lancement ne suffit pas,
-la connexion est intermittente.
+This log does not see everything: the Microsoft account module of WebView2 (`oneauth.dll`) connects
+through Windows, bypassing Chromium. The `ms…OneAuth…` options prevent it from loading. They are not
+documented by Microsoft and may change: also check, with `netstat -ano`, over about ten one-minute
+runs, that no `msedgewebview2.exe` process belonging to Filigrane has an outside connection. A
+single run is not enough, as the connection is intermittent.
 
-Refaire ce contrôle en faisant planter WebView2 : ouvrir l'application avec
-`--remote-debugging-port=9333` dans la même variable, puis envoyer `Page.crash` et, à un autre
-lancement, `Browser.crash` par ce port. Sans le réglage de `src-tauri/src/fenetre.rs`, le processus
-`crashpad-handler` se connecte aussitôt à Microsoft pour envoyer un rapport.
+Repeat this check while making WebView2 crash: open the app with `--remote-debugging-port=9333` in
+the same variable, then send `Page.crash` and, in another run, `Browser.crash` through that port.
+Without the setting in `src-tauri/src/fenetre.rs`, the `crashpad-handler` process immediately
+connects to Microsoft to send a report.
 
-## Mettre PDFium à jour
+## Updating PDFium
 
-PDFium lit des fichiers qui peuvent être piégés : le mettre à jour à chaque version de
-l'application.
+PDFium reads files that may be malicious: update it with every version of the app.
 
-Le numéro et l'empreinte sont dans `outils/pdfium.ps1`. La version doit rester celle que
-vise `pdfium-render`. Relancer ensuite tous les tests.
+The number and the hash are in `outils/pdfium.ps1`. The version must remain the one targeted by
+`pdfium-render`. Then run all the tests again.
