@@ -1,5 +1,7 @@
 # Filigrane
 
+**English** | [Français](README.fr.md)
+
 A free Windows app that adds a watermark to your PDFs and photos before you send them:
 ID documents, supporting documents, rental applications…
 
