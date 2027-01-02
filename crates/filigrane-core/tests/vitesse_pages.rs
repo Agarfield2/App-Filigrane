@@ -13,6 +13,8 @@ use lopdf::{dictionary, Dictionary, Document as Pdf, Object, ObjectId, Stream};
 
 /// Large : les machines de vérification sont lentes.
 const DUREE_MAX: Duration = Duration::from_secs(10);
+/// Document sans piège, qui doit rester accepté.
+const ORDINAIRE: &str = "images communes";
 /// Sans compter PDFium, qui a son propre allocateur.
 const MEMOIRE_MAX: usize = 500_000_000;
 
@@ -182,6 +184,61 @@ fn reglages_partages() -> Vec<u8> {
     assembler(doc, vec![dictionary! {}, retiree], dictionary! {})
 }
 
+/// Beaucoup de noms pour une même longue liste de propriétés, un seul étant cité.
+fn proprietes_repetees() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let liste = doc.add_object(dictionary! {
+        "ActualText" => Object::string_literal("a".repeat(1_000_000)),
+    });
+    let noms = (0..1000).map(|i| (format!("MC{i}"), Object::from(liste)));
+    let page = dictionary! {
+        "Contents" => contenu(&mut doc, "/P /MC0 BDC 0 0 9 9 re f EMC".into()),
+        "Resources" => dictionary! { "Properties" => Dictionary::from_iter(noms) },
+    };
+    assembler(doc, vec![page, dictionary! {}], dictionary! {})
+}
+
+/// Beaucoup de formulaires, qui partagent un grand dictionnaire d'images.
+fn formulaires_aux_noms_partages() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let im = image(&mut doc);
+    let noms = (0..20_000).map(|i| (format!("Im{i}"), Object::from(im)));
+    let noms = doc.add_object(Dictionary::from_iter(noms));
+    let (mut formes, mut dessins) = (Dictionary::new(), String::new());
+    for i in 0..400 {
+        let forme = dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "BBox" => cadre([0, 0, 20, 20]),
+            "Resources" => dictionary! { "XObject" => noms },
+        };
+        let trace = format!("0 0 {i} 9 re f").into_bytes();
+        formes.set(format!("F{i}"), doc.add_object(Stream::new(forme, trace)));
+        dessins += &format!("/F{i} Do ");
+    }
+    let page = dictionary! {
+        "Contents" => contenu(&mut doc, dessins),
+        "Resources" => dictionary! { "XObject" => formes },
+    };
+    assembler(doc, vec![page, dictionary! {}], dictionary! {})
+}
+
+/// Des logiciels courants rangent toutes les images dans un seul dictionnaire, cité
+/// par chaque page.
+fn images_communes() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let mut noms = Dictionary::new();
+    for i in 0..2000 {
+        noms.set(format!("I{i}"), image(&mut doc));
+    }
+    let communes = doc.add_object(dictionary! { "XObject" => noms });
+    let pages = (0..2000)
+        .map(|i| {
+            let dessin = format!("q 50 0 0 50 10 10 cm /I{i} Do Q");
+            dictionary! { "Contents" => contenu(&mut doc, dessin), "Resources" => communes }
+        })
+        .collect();
+    assembler(doc, pages, dictionary! {})
+}
+
 #[test]
 fn pdf_pieges_examines_sans_figer() {
     let mut demesures = Vec::new();
@@ -198,6 +255,9 @@ fn pdf_pieges_examines_sans_figer() {
         ("annotation répétée", annotation_repetee(), 1),
         ("contenu commun", contenu_commun(), 19),
         ("réglages partagés", reglages_partages(), 1),
+        ("propriétés répétées", proprietes_repetees(), 1),
+        ("formulaires", formulaires_aux_noms_partages(), 1),
+        (ORDINAIRE, images_communes(), 1999),
     ] {
         let taille = pdf.len();
         assert!(taille < 2_000_000, "{nom} : {taille} octets");
@@ -206,6 +266,7 @@ fn pdf_pieges_examines_sans_figer() {
         let resultat = extraire_pages(moteur(), pdf, None, &(0..gardees).collect());
         let (duree, memoire) = (depart.elapsed(), SOMMET.load(Relaxed));
         let resultat = resultat.map(|copie| copie.len());
+        assert!(nom != ORDINAIRE || resultat.is_ok(), "{nom} : {resultat:?}");
         let bilan = format!(
             "{nom} : {duree:?}, {} Mo, {resultat:?}",
             memoire / 1_000_000

@@ -10,7 +10,6 @@ mod emplacement;
 mod lecture;
 mod original;
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -31,10 +30,14 @@ const CONTENU_MAX: usize = 16 * 1024 * 1024;
 /// Place des noms retenus pour tout le document, en octets.
 const NOMS_MAX: usize = 64 * 1024 * 1024;
 
-/// Place de ce que les pages gardées héritent ou partagent, recopié pour chacune.
-const HERITAGE_MAX: usize = 256 * 1024 * 1024;
-/// Place des annotations gardées : une même annotation peut être citée sans fin.
-const ANNOTATIONS_MAX: usize = 64 * 1024 * 1024;
+/// Place des ressources recopiées en même temps : celles que PDFium fait hériter à
+/// chaque page gardée, puis celles de tout ce qu'une page affiche.
+const HERITAGE_MAX: usize = 128 * 1024 * 1024;
+/// Place des ressources recopiées l'une après l'autre, pour borner la durée.
+const RECOPIES_MAX: usize = 2 * 1024 * 1024 * 1024;
+/// Place des annotations et des listes de propriétés gardées : une même valeur peut
+/// être citée sans fin.
+const ANNEXES_MAX: usize = 64 * 1024 * 1024;
 
 /// Contenus décodés qu'il reste permis de lire, en octets. Un même contenu compte à
 /// chaque lecture : un petit fichier peut le citer sur toutes ses pages.
@@ -148,7 +151,8 @@ fn nettoyer(octets: &[u8], original: Original) -> Result<Vec<u8>, Erreur> {
         doc: Document::load_mem(octets).map_err(refus)?,
         cites: HashMap::new(),
         poids: 0,
-        annotations: 0,
+        annexes: 0,
+        recopies: 0,
         lecture: Lecture::nouvelle(octets.len()),
         original,
     };
@@ -191,7 +195,9 @@ fn est_description(objet: &Object) -> bool {
     };
     let est =
         |cle: &[u8], nom: &[u8]| flux.dict.get(cle).and_then(Object::as_name).ok() == Some(nom);
-    est(b"Type", b"Metadata") || est(b"Subtype", b"XML")
+    // Ce qui s'affiche reste, même mal étiqueté
+    let affiche = est(b"Subtype", b"Image") || est(b"Subtype", b"Form");
+    est(b"Subtype", b"XML") || (est(b"Type", b"Metadata") && !affiche)
 }
 
 /// Place approximative d'une valeur en mémoire, sans suivre ses références.
@@ -260,6 +266,8 @@ struct Parcours {
     /// Flux à lire, avec les ressources de celui qui les appelle.
     a_lire: Vec<(ObjectId, ObjectId)>,
     lus: HashSet<(ObjectId, ObjectId)>,
+    /// Place occupée par `portees`.
+    place: usize,
 }
 
 struct Nettoyage {
@@ -268,8 +276,10 @@ struct Nettoyage {
     cites: HashMap<ObjectId, Rc<Cites>>,
     /// Place occupée par `cites`.
     poids: usize,
-    /// Place occupée par les annotations gardées.
-    annotations: usize,
+    /// Place occupée par les annotations et les listes de propriétés gardées.
+    annexes: usize,
+    /// Place de toutes les ressources déjà recopiées.
+    recopies: usize,
     lecture: Lecture,
     original: Original,
 }
@@ -285,9 +295,10 @@ impl Nettoyage {
             portees: HashMap::new(),
             a_lire: Vec::new(),
             lus: HashSet::new(),
+            place: 0,
         };
         let ressources = self.lire(page.get(b"Resources").ok())?;
-        let portee = self.portee(ressources.as_ref())?;
+        let portee = self.portee(ressources.as_ref(), &mut parcours)?;
         parcours.portees.insert(id, portee);
 
         if let Some(annotations) = self.lire(page.get(b"Annots").ok())? {
@@ -295,10 +306,7 @@ impl Nettoyage {
             for annotation in annotations.as_array().map_err(refus)? {
                 if let Some(a) = self.annotation(annotation, &mut parcours)? {
                     let a = Object::Dictionary(a);
-                    self.annotations += place(&a);
-                    if self.annotations > ANNOTATIONS_MAX {
-                        return Err(Erreur::PagesImpossibles);
-                    }
+                    self.annexer(&a)?;
                     gardees.push(Object::Reference(self.doc.add_object(a)));
                 }
             }
@@ -360,7 +368,11 @@ impl Nettoyage {
         Ok(cites)
     }
 
-    fn portee(&self, ressources: Option<&Object>) -> Result<Portee, Erreur> {
+    fn portee(
+        &mut self,
+        ressources: Option<&Object>,
+        parcours: &mut Parcours,
+    ) -> Result<Portee, Erreur> {
         let mut portee = Portee {
             ressources: HashMap::new(),
             gardes: HashSet::new(),
@@ -369,17 +381,26 @@ impl Nettoyage {
             let ressources = ressources.as_dict().map_err(refus)?;
             for categorie in CATEGORIES {
                 if let Some(dict) = self.lire(ressources.get(categorie.as_bytes()).ok())? {
-                    let mut dict = dict.as_dict().map_err(refus)?.clone();
-                    if categorie == "Properties" {
-                        for (_, liste) in dict.iter_mut() {
-                            *liste = self.proprietes(liste)?;
-                        }
+                    let dict = dict.as_dict().map_err(refus)?.clone();
+                    let place = dict.iter().map(|(k, v)| k.len() + place(v)).sum::<usize>();
+                    parcours.place += place;
+                    self.recopies += place;
+                    if parcours.place > HERITAGE_MAX || self.recopies > RECOPIES_MAX {
+                        return Err(Erreur::PagesImpossibles);
                     }
                     portee.ressources.insert(categorie, dict);
                 }
             }
         }
         Ok(portee)
+    }
+
+    fn annexer(&mut self, valeur: &Object) -> Result<(), Erreur> {
+        self.annexes += place(valeur);
+        if self.annexes > ANNEXES_MAX {
+            return Err(Erreur::PagesImpossibles);
+        }
+        Ok(())
     }
 
     fn proprietes(&self, liste: &Object) -> Result<Object, Erreur> {
@@ -397,7 +418,7 @@ impl Nettoyage {
 
     /// Ressources utilisées par `porteur` : les siennes, sinon celles de l'appelant.
     fn ouvrir_portee(
-        &self,
+        &mut self,
         parcours: &mut Parcours,
         porteur: ObjectId,
         propres: Option<Object>,
@@ -406,8 +427,9 @@ impl Nettoyage {
         if propres.is_none() {
             return Ok(appelant);
         }
-        if let Entry::Vacant(place) = parcours.portees.entry(porteur) {
-            place.insert(self.portee(propres.as_ref())?);
+        if !parcours.portees.contains_key(&porteur) {
+            let portee = self.portee(propres.as_ref(), parcours)?;
+            parcours.portees.insert(porteur, portee);
         }
         Ok(porteur)
     }
@@ -429,7 +451,13 @@ impl Nettoyage {
                 continue;
             };
             if let Some(p) = parcours.portees.get_mut(&id) {
-                p.gardes.insert((categorie, nom.clone()));
+                let nouveau = p.gardes.insert((categorie, nom.clone()));
+                let liste = p.ressources.get_mut(categorie);
+                if let (true, "Properties", Some(listes)) = (nouveau, *categorie, liste) {
+                    let propres = self.proprietes(&valeur)?;
+                    self.annexer(&propres)?;
+                    listes.set(nom.clone(), propres);
+                }
             }
             match *categorie {
                 "XObject" => self.objet(&valeur, parcours, portee)?,

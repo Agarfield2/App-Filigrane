@@ -9,8 +9,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use super::emplacement::refuser_debords;
 use super::lecture::parcourir;
 use super::{
-    decoder, morceaux, place, porteur, refus, Lecture, Pages, CATEGORIES, CONTENU_MAX, HERITABLES,
-    HERITAGE_MAX,
+    decoder, morceaux, place, porteur, refus, Lecture, Pages, CONTENU_MAX, HERITABLES, HERITAGE_MAX,
 };
 use crate::Erreur;
 
@@ -53,20 +52,9 @@ fn refuser_heritages(doc: &Document, garder: &Pages) -> Result<(), Erreur> {
     {
         let page = doc.get_dictionary(id).map_err(refus)?;
         for cle in HERITABLES {
-            let Ok(valeur) = porteur(doc, page, cle.as_bytes())?.get_deref(cle.as_bytes(), doc)
-            else {
-                continue;
-            };
-            total += place(valeur);
-            if let Ok(ressources) = valeur.as_dict() {
-                let citees = CATEGORIES
-                    .iter()
-                    .filter_map(|c| ressources.get(c.as_bytes()).ok());
-                let citees = citees.filter(|c| c.as_reference().is_ok());
-                total += citees
-                    .filter_map(|c| Some(place(doc.dereference(c).ok()?.1)))
-                    .sum::<usize>();
-            }
+            // Une référence reste partagée, elle
+            let valeur = porteur(doc, page, cle.as_bytes())?.get(cle.as_bytes());
+            total += valeur.map_or(0, place);
             if total > HERITAGE_MAX {
                 return Err(Erreur::PagesImpossibles);
             }
