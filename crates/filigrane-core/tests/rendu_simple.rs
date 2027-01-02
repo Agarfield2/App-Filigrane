@@ -378,3 +378,61 @@ fn refuse_un_pdf_dont_une_page_est_illisible() {
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     }
 }
+
+#[test]
+fn refuse_un_motif_qui_depasse_de_la_page() {
+    let d = tempfile::tempdir().unwrap();
+    let essayer = |opt: OptionsSimple| {
+        let tache = Tache::nouvelle(donnee("a4.pdf"));
+        let mut refus = None;
+        traiter_lot(
+            moteur(),
+            &[tache],
+            &Style::Simple(opt),
+            Some(d.path()),
+            &AtomicBool::new(false),
+            &mut |e| {
+                if let Evenement::Echec { erreur, .. } = e {
+                    refus = Some(erreur);
+                }
+            },
+        )
+        .unwrap();
+        refus
+    };
+    let taille = |opt: OptionsSimple, taille| OptionsSimple {
+        taille: Some(taille),
+        ..opt
+    };
+    let habituel = || texte("Location appartement - Agence Dupont - 29/12/2026");
+    for (nom, opt) in [
+        ("taille 120", taille(habituel(), 120.0)),
+        ("taille 40", taille(habituel(), 40.0)),
+        ("texte long", texte(&"Texte long ".repeat(27))),
+        (
+            "unique",
+            OptionsSimple {
+                unique: true,
+                ..taille(habituel(), 60.0)
+            },
+        ),
+    ] {
+        let refus = essayer(opt);
+        assert!(
+            matches!(refus, Some(Erreur::TexteTropLong)),
+            "{nom} : {refus:?}"
+        );
+    }
+    let refus = essayer(taille(logo(), 900.0));
+    assert!(matches!(refus, Some(Erreur::LogoTropGrand)), "{refus:?}");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+
+    // Ce qui tient est accepté, même de justesse en taille automatique
+    let unique = OptionsSimple {
+        unique: true,
+        ..habituel()
+    };
+    for opt in [habituel(), taille(habituel(), 20.0), unique, logo()] {
+        assert!(essayer(opt).is_none());
+    }
+}

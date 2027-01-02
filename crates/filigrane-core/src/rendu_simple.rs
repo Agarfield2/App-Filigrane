@@ -254,6 +254,14 @@ fn composer(
         (None, None) => 8.0 / ratio,
     };
     let h = w * ratio;
+    // Un motif est toujours centré sur la page : s'il dépasse, les autres aussi, et
+    // aucun ne serait lisible en entier
+    if w * cos + h * sin > largeur || w * sin + h * cos > hauteur {
+        return Err(match logo {
+            Some(_) => Erreur::LogoTropGrand,
+            None => Erreur::TexteTropLong,
+        });
+    }
     let tuile = match logo {
         Some(logo) => tuile_logo(moteur, logo, w, h)?,
         None => tuile_texte(moteur, &texte, w, h, opt, police)?,

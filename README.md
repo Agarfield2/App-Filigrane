@@ -87,6 +87,8 @@ L'original n'est jamais modifié et aucun résultat précédent n'est écrasé.
 - Un PDF protégé par mot de passe donne un résultat **sans** mot de passe.
 - N'ouvre que des fichiers de confiance : un PDF piégé peut faire fermer l'application.
 - Un PDF dont une page est illisible est refusé en entier.
+- Un filigrane qui ne tient pas en entier sur une page est refusé : raccourcis le texte ou réduis la
+  taille.
 - Si tu retires des pages en « Autre PDF » :
   - les signets, les liens entre pages, les pièces jointes, les scripts et les propriétés du PDF
     (auteur, titre…) sont retirés ;
@@ -135,6 +137,8 @@ $env:PDFIUM_DIR = "vendor\pdfium"
 cargo run -p filigrane-cli -- carte.pdf -t "Location - Agence Dupont"
 cargo run -p filigrane-cli -- --help
 ```
+
+Contrairement au script d'origine, `--unique` n'écrit pas en gras : une seule police est incorporée.
 
 Avec la version GNU de Rust, il faut un GCC récent (MSYS2) en tête du PATH.
 

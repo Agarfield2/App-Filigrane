@@ -37,6 +37,10 @@ impl From<&Erreur> for Message {
                 "texte",
                 "Ce texte ne tient pas en entier sur la page. Raccourcis-le, ou réduis la taille ou l'espacement.",
             ),
+            Erreur::LogoTropGrand => (
+                "reglage",
+                "Ce logo ne tient pas en entier sur la page. Réduis sa taille.",
+            ),
             Erreur::FormatNonPrisEnCharge => (
                 "format",
                 "Ce format n'est pas pris en charge. Utilise un PDF, JPG ou PNG.",

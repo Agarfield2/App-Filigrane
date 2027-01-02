@@ -9,6 +9,8 @@ pub enum Erreur {
     CaractereManquant(char),
     #[error("le texte ne tient pas en entier sur la page")]
     TexteTropLong,
+    #[error("le logo ne tient pas en entier sur la page")]
+    LogoTropGrand,
     #[error("format non pris en charge")]
     FormatNonPrisEnCharge,
     #[error("PDF protégé par un mot de passe")]
