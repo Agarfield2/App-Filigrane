@@ -144,6 +144,13 @@ Contrairement au script d'origine, `--unique` n'écrit pas en gras : une seule p
 
 Avec la version GNU de Rust, il faut un GCC récent (MSYS2) en tête du PATH.
 
+## Contribuer
+
+Les signalements et les propositions sont les bienvenus, en français ou en anglais : voir
+[CONTRIBUTING](CONTRIBUTING.md) et le [code de conduite](CODE_OF_CONDUCT.md). Signale une faille de
+sécurité [en privé](SECURITY.md). Voir aussi la page [accessibilité](ACCESSIBILITY.md). Ces documents
+sont en anglais.
+
 ## Licence
 
 [MIT](LICENSE). Les composants utilisés gardent leur propre licence : voir *À propos*,

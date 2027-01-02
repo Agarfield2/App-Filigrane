@@ -145,6 +145,12 @@ Unlike the original script, `--unique` does not write in bold: only one font is 
 
 With the GNU version of Rust, a recent GCC (MSYS2) must come first in the PATH.
 
+## Contribute
+
+Issues and pull requests are welcome, in English or French: see [CONTRIBUTING](CONTRIBUTING.md) and the
+[code of conduct](CODE_OF_CONDUCT.md). Report security flaws [privately](SECURITY.md). See also the
+[accessibility](ACCESSIBILITY.md) page.
+
 ## Licence
 
 [MIT](LICENSE). The components used keep their own licences: see *À propos* (about), then
