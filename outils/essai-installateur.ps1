@@ -72,6 +72,8 @@ function Uninstall-Filigrane {
 }
 
 $defauts = Get-Defauts
+# Sinon, Windows ou un autre programme se sert déjà de cette clé
+$pngNeuve = -not (Test-Path "$classes\.png")
 try {
   foreach ($e in $extensions) {
     foreach ($cle in "$e\OpenWithProgids", "SystemFileAssociations\$e\shell\$temoin") {
@@ -90,7 +92,11 @@ try {
 
   # Une extension sans autre raccourci : ses clés parentes doivent disparaître aussi
   Remove-Item "$classes\SystemFileAssociations\.png\shell\$temoin" -Recurse
+  Remove-ItemProperty "$classes\.png\OpenWithProgids" -Name $temoin
   Uninstall-Filigrane
+  if ($pngNeuve -and (Test-Path "$classes\.png")) { throw 'Clé vide oubliée : .png' }
+  if (-not (Test-Path "$classes\.png\OpenWithProgids")) { New-Item "$classes\.png\OpenWithProgids" -Force | Out-Null }
+  New-ItemProperty "$classes\.png\OpenWithProgids" -Name $temoin -Value '' -Force | Out-Null
   if (Test-Path "$classes\SystemFileAssociations\.png") { throw 'Clé vide oubliée : SystemFileAssociations\.png' }
   New-Item "$classes\SystemFileAssociations\.png\shell\$temoin" -Force -Value 'Autre' | Out-Null
   Confirm-Voisins $defauts

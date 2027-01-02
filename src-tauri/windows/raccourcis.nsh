@@ -36,6 +36,8 @@
 
 !macro RETIRER_EXTENSION E
   DeleteRegValue HKCU "${CLASSES}\${E}\OpenWithProgids" "Filigrane.Document"
+  !insertmacro RETIRER_SI_VIDE "${CLASSES}\${E}\OpenWithProgids"
+  !insertmacro RETIRER_SI_VIDE "${CLASSES}\${E}"
   DeleteRegKey HKCU "${CLASSES}\SystemFileAssociations\${E}\shell\Filigrane"
   !insertmacro RETIRER_SI_VIDE "${CLASSES}\SystemFileAssociations\${E}\shell"
   !insertmacro RETIRER_SI_VIDE "${CLASSES}\SystemFileAssociations\${E}"
