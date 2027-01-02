@@ -1,8 +1,8 @@
 # Télécharge la version figée de PDFium dans vendor/pdfium et vérifie son empreinte.
 # La version doit rester celle que vise pdfium-render (voir crates/filigrane-core).
 param(
-    [string]$Version = "8125",
-    [string]$Empreinte = "9a964261760cff52570aabf038ab346d3a5034dd8b30d0d5fe8861235d356b8b",
+    [string]$Version = "8179",
+    [string]$Empreinte = "836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6",
     [string]$Destination = (Join-Path $PSScriptRoot "..\vendor\pdfium")
 )
 $ErrorActionPreference = "Stop"
