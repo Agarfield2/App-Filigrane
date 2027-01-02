@@ -1106,6 +1106,11 @@ fn couleurs_nommees_refusees() {
     };
     // Ce nom se cherche dans les ressources de la page, que la copie réduit
     verifier_refus("nom", avec("CS0".into()));
+    // Seul dans un tableau, il reste un nom
+    let seul = Object::Array(vec!["CS0".into()]);
+    verifier_refus("tableau", avec(seul.clone()));
+    verifier_refus("tableaux", avec(vec![seul].into()));
+    assert!(extraire(avec(vec!["DeviceGray".into()].into()), &[0]).is_ok());
     assert!(extraire(avec("DeviceGray".into()), &[0]).is_ok());
 }
 

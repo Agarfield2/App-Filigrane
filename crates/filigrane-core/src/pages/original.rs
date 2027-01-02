@@ -8,7 +8,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::emplacement::refuser_debords;
 use super::lecture::parcourir;
-use super::{decoder, heriter, morceaux, refus, Pages, CONTENU_MAX};
+use super::{decoder, morceaux, porteur, refus, Pages, CONTENU_MAX};
 use crate::Erreur;
 
 pub(super) struct Original {
@@ -184,11 +184,10 @@ fn usages(
     id: ObjectId,
     lus: &mut HashMap<ObjectId, Lu>,
 ) -> Result<Vec<Usage>, Erreur> {
-    let mut page = doc.get_dictionary(id).map_err(refus)?.clone();
-    heriter(doc, &mut page)?;
-    let media = cotes(doc, &page, b"MediaBox")?;
-    let rogne = cotes(doc, &page, b"CropBox")?.or(media);
-    let xobjets = page
+    let page = doc.get_dictionary(id).map_err(refus)?;
+    let media = cotes(doc, page, b"MediaBox")?;
+    let rogne = cotes(doc, page, b"CropBox")?.or(media);
+    let xobjets = porteur(doc, page, b"Resources")?
         .get_deref(b"Resources", doc)
         .and_then(Object::as_dict)
         .and_then(|r| r.get_deref(b"XObject", doc))
@@ -201,7 +200,7 @@ fn usages(
 
     let mut resultat = Vec::new();
     let mut place = empreinte(&(media, rogne));
-    for (id, flux) in morceaux(doc, &page)? {
+    for (id, flux) in morceaux(doc, page)? {
         let (contenu, appels) = lus.entry(id).or_insert_with(|| {
             let octets = clair(flux);
             let utile = octets.trim_ascii();
@@ -221,15 +220,20 @@ fn usages(
     Ok(resultat)
 }
 
-/// Cadre comparable : deux coins opposés, quel que soit leur ordre d'origine.
+/// Cadre comparable, parfois hérité : deux coins opposés, quel que soit leur ordre d'origine.
 pub(super) fn cotes(
     doc: &Document,
     page: &Dictionary,
     cle: &[u8],
 ) -> Result<Option<[u32; 4]>, Erreur> {
-    let Ok(cadre) = page.get_deref(cle, doc).and_then(Object::as_array) else {
+    let cadre = porteur(doc, page, cle)?.get_deref(cle, doc);
+    let Ok(cadre) = cadre.and_then(Object::as_array) else {
         return Ok(None);
     };
+    // Avant de le lire : il peut être démesuré
+    if cadre.len() != 4 {
+        return Err(Erreur::PagesImpossibles);
+    }
     let mut valeurs = Vec::new();
     for cote in cadre {
         let (_, cote) = doc.dereference(cote).map_err(refus)?;

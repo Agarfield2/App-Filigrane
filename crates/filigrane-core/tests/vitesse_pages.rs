@@ -1,0 +1,172 @@
+//! Petits PDF piégés, dont l'examen ne doit ni figer ni fermer l'application. Seuls
+//! dans leur fichier, et l'un après l'autre : d'autres tests fausseraient la mesure.
+
+mod commun;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+use std::time::{Duration, Instant};
+
+use commun::moteur;
+use filigrane_core::*;
+use lopdf::{dictionary, Dictionary, Document as Pdf, Object, ObjectId, Stream};
+
+const DUREE_MAX: Duration = Duration::from_secs(5);
+/// Sans compter PDFium, qui a son propre allocateur.
+const MEMOIRE_MAX: usize = 500_000_000;
+
+/// Allocateur ordinaire, qui retient le plus haut niveau atteint.
+struct Compteur;
+
+static OCCUPEE: AtomicUsize = AtomicUsize::new(0);
+static SOMMET: AtomicUsize = AtomicUsize::new(0);
+
+// SAFETY: tout est confié à `System`, sans rien changer.
+unsafe impl GlobalAlloc for Compteur {
+    unsafe fn alloc(&self, forme: Layout) -> *mut u8 {
+        let occupee = OCCUPEE.fetch_add(forme.size(), Relaxed) + forme.size();
+        SOMMET.fetch_max(occupee, Relaxed);
+        System.alloc(forme)
+    }
+
+    unsafe fn dealloc(&self, place: *mut u8, forme: Layout) {
+        OCCUPEE.fetch_sub(forme.size(), Relaxed);
+        System.dealloc(place, forme)
+    }
+}
+
+#[global_allocator]
+static COMPTEUR: Compteur = Compteur;
+
+fn cadre(valeurs: [i64; 4]) -> Object {
+    Object::Array(valeurs.map(Object::from).to_vec())
+}
+
+fn contenu(doc: &mut Pdf, texte: String) -> ObjectId {
+    doc.add_object(Stream::new(dictionary! {}, texte.into_bytes()))
+}
+
+fn image(doc: &mut Pdf) -> ObjectId {
+    let dict = dictionary! {
+        "Type" => "XObject", "Subtype" => "Image", "Width" => 8, "Height" => 8,
+        "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+    };
+    doc.add_object(Stream::new(dict, (0..64).collect()))
+}
+
+/// Ressources où l'objet s'appelle `/O`.
+fn ressources(objet: ObjectId) -> Dictionary {
+    dictionary! { "XObject" => dictionary! { "O" => objet } }
+}
+
+/// PDF compressé, dont les pages héritent de `communes`.
+fn assembler(mut doc: Pdf, pages: Vec<Dictionary>, communes: Dictionary) -> Vec<u8> {
+    let racine = doc.new_object_id();
+    let mut enfants: Vec<Object> = vec![];
+    for mut page in pages {
+        page.set("Type", "Page");
+        page.set("Parent", racine);
+        enfants.push(doc.add_object(page).into());
+    }
+    let nombre = enfants.len() as i64;
+    let arbre = dictionary! {
+        "Type" => "Pages", "Kids" => enfants, "Count" => nombre,
+        "MediaBox" => cadre([0, 0, 200, 200]), "Resources" => communes,
+    };
+    doc.objects.insert(racine, Object::Dictionary(arbre));
+    let catalogue = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => racine });
+    doc.trailer.set("Root", catalogue);
+    doc.compress();
+    let mut octets = Vec::new();
+    doc.save_to(&mut octets).unwrap();
+    octets
+}
+
+/// Beaucoup de pages, qui héritent toutes de beaucoup de noms.
+fn noms_herites() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let im = image(&mut doc);
+    let noms = (0..20_000).map(|i| (format!("Im{i}"), Object::from(im)));
+    let communes = dictionary! { "XObject" => Dictionary::from_iter(noms) };
+    let pages = (0..1000)
+        .map(|_| {
+            let dessin = "q 50 0 0 50 10 10 cm /Im0 Do Q";
+            dictionary! { "Contents" => contenu(&mut doc, dessin.into()) }
+        })
+        .collect();
+    assembler(doc, pages, communes)
+}
+
+/// La même image partout, presque au même endroit d'une page à l'autre.
+fn places_voisines() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let im = image(&mut doc);
+    let pages = (0..2)
+        .map(|page| {
+            let dessins = (0..60_000).map(|i| {
+                let (x, y) = (2 * (i % 300) + 1, 2 * (i / 300) + 1);
+                format!("q 300 0 0 300 -{x}.{page} -{y} cm /O Do Q\n")
+            });
+            let dessins = contenu(&mut doc, dessins.collect());
+            dictionary! { "Contents" => dessins, "Resources" => ressources(im) }
+        })
+        .collect();
+    assembler(doc, pages, dictionary! {})
+}
+
+/// Un formulaire à la matrice démesurée, affiché beaucoup de fois.
+fn matrice_demesuree() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let forme = dictionary! {
+        "Type" => "XObject", "Subtype" => "Form", "BBox" => cadre([0, 0, 20, 20]),
+        "Matrix" => vec![Object::from(1); 100_000],
+    };
+    let forme = doc.add_object(Stream::new(forme, b"0 0 9 9 re f".to_vec()));
+    let dessins = (0..20_000).map(|i| format!("1 0 0 1 0 .{i:06} cm /O Do\n"));
+    let page = dictionary! {
+        "Contents" => contenu(&mut doc, dessins.collect()),
+        "Resources" => ressources(forme),
+    };
+    assembler(doc, vec![page, dictionary! {}], dictionary! {})
+}
+
+/// Une annotation aux états innombrables, citée beaucoup de fois.
+fn etats_innombrables() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let etats = (0..50_000).map(|i| (format!("E{i}"), Object::Null));
+    let etats = doc.add_object(Dictionary::from_iter(etats));
+    let tampon = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Stamp", "Rect" => cadre([0, 0, 20, 20]),
+        "AP" => dictionary! { "N" => etats },
+    });
+    let page = dictionary! { "Annots" => vec![Object::from(tampon); 20_000] };
+    assembler(doc, vec![page, dictionary! {}], dictionary! {})
+}
+
+#[test]
+fn pdf_pieges_examines_sans_figer() {
+    let mut demesures = Vec::new();
+    for (nom, pdf) in [
+        ("noms hérités", noms_herites()),
+        ("places voisines", places_voisines()),
+        ("matrice démesurée", matrice_demesuree()),
+        ("états innombrables", etats_innombrables()),
+    ] {
+        let taille = pdf.len();
+        assert!(taille < 2_000_000, "{nom} : {taille} octets");
+        SOMMET.store(OCCUPEE.load(Relaxed), Relaxed);
+        let depart = Instant::now();
+        let resultat = extraire_pages(moteur(), pdf, None, &Pages::from([0]));
+        let (duree, memoire) = (depart.elapsed(), SOMMET.load(Relaxed));
+        let resultat = resultat.map(|copie| copie.len());
+        let bilan = format!(
+            "{nom} : {duree:?}, {} Mo, {resultat:?}",
+            memoire / 1_000_000
+        );
+        println!("{bilan}");
+        if duree > DUREE_MAX || memoire > MEMOIRE_MAX {
+            demesures.push(bilan);
+        }
+    }
+    assert!(demesures.is_empty(), "{demesures:#?}");
+}

@@ -12,7 +12,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::lecture::parcourir;
 use super::original::{clair, cotes, emballage, empreinte};
-use super::{contenu, decoder, heriter, refus, Pages, CONTENU_MAX};
+use super::{contenu, decoder, porteur, refus, Pages, CONTENU_MAX};
 use crate::Erreur;
 
 /// Débord accepté autour de la partie visible, en points. Un fond perdu d'imprimeur
@@ -41,12 +41,10 @@ const PROFONDEUR_MAX: usize = 50;
 pub(super) fn refuser_debords(doc: &Document, garder: &Pages) -> Result<(), Erreur> {
     let mut pages = Vec::new();
     for id in doc.page_iter() {
-        let mut page = doc.get_dictionary(id).map_err(refus)?.clone();
-        heriter(doc, &mut page)?;
-        pages.push(page);
+        pages.push(doc.get_dictionary(id).map_err(refus)?);
     }
     let choisies = |gardee: bool| {
-        let pages = (0u32..).zip(&pages);
+        let pages = (0u32..).zip(pages.iter().copied());
         pages.filter_map(move |(n, page)| (garder.contains(&n) == gardee).then_some(page))
     };
     let mut lecteur = Lecteur {
@@ -64,6 +62,8 @@ pub(super) fn refuser_debords(doc: &Document, garder: &Pages) -> Result<(), Erre
                 let donnees = lecteur.donnees(objet)?;
                 let memes = debords.entry(lecteur.dimensions(objet)?).or_default();
                 let memes = memes.entry(donnees).or_default();
+                // Chaque comparaison peut parcourir tous les emplacements
+                lecteur.travailler(memes.len().saturating_mul(vues.places.len()))?;
                 if !memes.contains(&vues) {
                     memes.push(vues);
                 }
@@ -79,8 +79,10 @@ pub(super) fn refuser_debords(doc: &Document, garder: &Pages) -> Result<(), Erre
                 continue;
             };
             let gardees = memes.get(&lecteur.donnees(objet)?);
-            if gardees.is_some_and(|g| !g.iter().all(|g| g.couvrent(&vues))) {
-                return Err(Erreur::PagesImpossibles);
+            for gardees in gardees.into_iter().flatten() {
+                if !lecteur.couvrent(gardees, &vues)? {
+                    return Err(Erreur::PagesImpossibles);
+                }
             }
         }
     }
@@ -146,13 +148,8 @@ struct Vues {
     deborde: bool,
 }
 
-impl Vues {
-    fn couvrent(&self, autres: &Vues) -> bool {
-        let proches =
-            |a: &Place, b: &Place| a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= ECART_MAX);
-        let connue = |p| self.places.contains(p) || self.places.iter().any(|q| proches(p, q));
-        !self.inconnue && !autres.inconnue && autres.places.iter().all(connue)
-    }
+fn proches(a: &Place, b: &Place) -> bool {
+    a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) <= ECART_MAX)
 }
 
 /// Ce qu'une page affiche.
@@ -293,7 +290,7 @@ impl<'d> Lecteur<'d> {
     fn page(&mut self, page: &'d Dictionary) -> Result<HashMap<Objet, Vues>, Erreur> {
         let mut releve = Releve {
             cadre: self.visible(page)?,
-            ressources: self.dictionnaire(page, b"Resources"),
+            ressources: self.dictionnaire(porteur(self.doc, page, b"Resources")?, b"Resources"),
             vues: HashMap::new(),
         };
         let programme = Programme::lire(&contenu(self.doc, page)?)?;
@@ -356,6 +353,10 @@ impl<'d> Lecteur<'d> {
             return defaut;
         }
         let liste = dict.get_deref(cle, self.doc).ok()?.as_array().ok()?;
+        // Avant de la copier : elle peut être démesurée, et relue à chaque dessin
+        if liste.len() != N {
+            return None;
+        }
         let liste: Option<Vec<_>> = liste
             .iter()
             .map(|v| Some(self.doc.dereference(v).ok()?.1.clone()))
@@ -369,6 +370,24 @@ impl<'d> Lecteur<'d> {
             return Err(Erreur::PagesImpossibles);
         }
         Ok(())
+    }
+
+    /// `gardees` contient tous les emplacements de `autres`, aux arrondis près.
+    fn couvrent(&mut self, gardees: &Vues, autres: &Vues) -> Result<bool, Erreur> {
+        if gardees.inconnue || autres.inconnue {
+            return Ok(false);
+        }
+        for place in &autres.places {
+            self.travailler(1)?;
+            if gardees.places.contains(place) {
+                continue;
+            }
+            self.travailler(gardees.places.len())?;
+            if !gardees.places.iter().any(|p| proches(p, place)) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     fn programme(&mut self, id: ObjectId, flux: &Stream) -> Result<Rc<Programme>, Erreur> {
@@ -589,6 +608,7 @@ impl<'d> Lecteur<'d> {
     /// Toutes les apparences comptent, même celles qui ne s'affichent pas : la copie
     /// les garde.
     fn annotation(&mut self, releve: &mut Releve<'d>, annotation: &Object) -> Result<(), Erreur> {
+        self.travailler(1)?;
         let doc = self.doc;
         let Ok(annotation) = doc.dereference(annotation).and_then(|(_, a)| a.as_dict()) else {
             return Ok(());
@@ -602,7 +622,10 @@ impl<'d> Lecteur<'d> {
                 continue;
             };
             match self.dictionnaire(apparences, cle) {
-                Some(etats) => flux.extend(etats.iter().filter_map(|(_, e)| self.flux(e))),
+                Some(etats) => {
+                    self.travailler(etats.len())?;
+                    flux.extend(etats.iter().filter_map(|(_, e)| self.flux(e)));
+                }
                 None => flux.extend(self.flux(apparence)),
             }
         }

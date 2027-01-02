@@ -379,16 +379,20 @@ impl Nettoyage {
     }
 
     /// Un tel nom se cherche dans les ressources de la page, dont la copie retire ce
-    /// que le contenu ne cite pas : l'image changerait de couleurs.
+    /// que le contenu ne cite pas : l'image changerait de couleurs. Seul dans un
+    /// tableau, il reste un nom.
     fn refuser_couleurs_nommees(&self, image: ObjectId) -> Result<(), Erreur> {
         const CONNUES: [&[u8]; 4] = [b"DeviceGray", b"DeviceRGB", b"DeviceCMYK", b"Pattern"];
-        let couleurs = self.lire(self.flux(image)?.dict.get(b"ColorSpace").ok())?;
-        match couleurs {
-            Some(Object::Name(nom)) if !CONNUES.contains(&nom.as_slice()) => {
-                Err(Erreur::PagesImpossibles)
-            }
-            _ => Ok(()),
+        const TABLEAUX_MAX: usize = 10;
+        let mut couleurs = self.lire(self.flux(image)?.dict.get(b"ColorSpace").ok())?;
+        for _ in 0..TABLEAUX_MAX {
+            couleurs = match couleurs {
+                Some(Object::Name(nom)) if !CONNUES.contains(&nom.as_slice()) => break,
+                Some(Object::Array(liste)) if liste.len() == 1 => self.lire(liste.first())?,
+                _ => return Ok(()),
+            };
         }
+        Err(Erreur::PagesImpossibles)
     }
 
     fn motif(
@@ -507,6 +511,27 @@ fn heriter(doc: &Document, page: &mut Dictionary) -> Result<(), Erreur> {
         parent = noeud.get(b"Parent").ok().cloned();
     }
     Ok(())
+}
+
+/// La page, ou le nœud dont elle hérite cette valeur. Rien n'est copié : des milliers
+/// de pages peuvent hériter du même grand dictionnaire.
+fn porteur<'d>(
+    doc: &'d Document,
+    page: &'d Dictionary,
+    cle: &[u8],
+) -> Result<&'d Dictionary, Erreur> {
+    let mut noeud = page;
+    let mut vus = HashSet::new();
+    while !noeud.has(cle) {
+        let Ok(Object::Reference(parent)) = noeud.get(b"Parent") else {
+            return Ok(page);
+        };
+        if !vus.insert(*parent) {
+            return Err(Erreur::PagesImpossibles);
+        }
+        noeud = doc.get_dictionary(*parent).map_err(refus)?;
+    }
+    Ok(noeud)
 }
 
 /// Flux qui forment le contenu de la page, dans l'ordre.
