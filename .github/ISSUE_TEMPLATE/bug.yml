@@ -1,0 +1,51 @@
+name: Bug / Problème
+description: Something does not work. / Quelque chose ne marche pas.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or French, as you prefer. / En anglais ou en français, comme tu préfères.
+
+        **This page is public: never attach a real document**, even watermarked. / **Cette page est publique : ne joins jamais un vrai document**, même avec un filigrane.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / Que s'est-il passé ?
+      description: Quote the message shown, if any. / Recopie le message affiché, s'il y en a un.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to reproduce it / Comment le reproduire
+      description: "Step by step: type of file, settings, button clicked. / Étape par étape : type de fichier, réglages, bouton cliqué."
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect? / À quoi t'attendais-tu ?
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Filigrane version / Version de Filigrane
+      placeholder: "0.3.0 (À propos)"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Version de Windows
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Personal information / Informations personnelles
+      options:
+        - label: My message contains no real document or personal information. / Mon message ne contient ni vrai document ni information personnelle.
+          required: true

@@ -1,0 +1,44 @@
+name: Accessibility / Accessibilité
+description: Something prevents you from using the app. / Quelque chose t'empêche d'utiliser l'application.
+labels: ["accessibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or French, as you prefer. / En anglais ou en français, comme tu préfères.
+
+        **This page is public: never attach a real document**, even watermarked. / **Cette page est publique : ne joins jamais un vrai document**, même avec un filigrane.
+  - type: textarea
+    id: barrier
+    attributes:
+      label: What were you trying to do, and what blocked you? / Que voulais-tu faire, et qu'est-ce qui t'a bloqué ?
+    validations:
+      required: true
+  - type: input
+    id: tool
+    attributes:
+      label: Assistive technology, if you wish to share it / Aide technique, si tu veux le dire
+      placeholder: "NVDA, Narrator, keyboard only… / NVDA, Narrateur, clavier seul…"
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Filigrane version / Version de Filigrane
+      placeholder: "0.3.0 (À propos)"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Version de Windows
+      placeholder: Windows 11
+    validations:
+      required: true
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Personal information / Informations personnelles
+      options:
+        - label: My message contains no real document or personal information. / Mon message ne contient ni vrai document ni information personnelle.
+          required: true

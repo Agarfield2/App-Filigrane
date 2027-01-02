@@ -1,67 +1,66 @@
-# Essais PDFium
+# PDFium experiments
 
-Réalisés avec PDFium 8125 et `pdfium-render` 0.9.8, sur un PDF fictif.
+Carried out with PDFium 8125 and `pdfium-render` 0.9.8, on a fictitious PDF.
 
-| Question | Résultat |
+| Question | Result |
 |---|---|
-| Un texte ajouté dessus ou dessous conserve-t-il signets, liens, métadonnées et pièces jointes ? | Oui, les quatre |
-| Le grec et le polonais restent-ils extractibles avec la police embarquée ? | Oui |
-| Un JPEG inséré garde-t-il ses octets d'origine ? | Oui, sans recompression |
+| Does text added above or below keep bookmarks, links, metadata and attachments? | Yes, all four |
+| Can Greek and Polish still be extracted with the embedded font? | Yes |
+| Does an inserted JPEG keep its original bytes? | Yes, without recompression |
 
-**Décision :** `pdfium-render` sert à lire et à écrire.
+**Decision:** `pdfium-render` is used for both reading and writing.
 
-## Copier quelques pages dans un PDF neuf
+## Copying a few pages into a new PDF
 
-Essai du 30/12/2026 : trois pages qui partagent un seul dictionnaire de ressources, dont on ne
-garde que la première avec `copy_pages_from_document`, sans autre traitement.
+Experiment of 30 December 2026: three pages sharing a single resource dictionary, of which only the
+first is kept with `copy_pages_from_document`, with no other processing.
 
-| Cas | Ce qui reste des pages retirées |
+| Case | What remains of the removed pages |
 |---|---|
-| Ressources partagées | Les images des pages 2 et 3, dans tous les cas |
-| Lien interne | Seulement ces images : la page visée n'est pas copiée |
-| Champ présent sur deux pages | Seulement ces images, mais le champ ne s'affiche plus |
-| Annotation avec `Kids`, `IRT` ou `Popup` | La valeur d'un champ d'une autre page |
-| Métadonnées d'une image | Leur contenu, qui peut citer une autre page |
-| Signets, pièce jointe, titre | Rien |
-| Calques | L'état des calques est perdu : un contenu masqué devient visible |
+| Shared resources | The images of pages 2 and 3, in every case |
+| Internal link | Only those images: the target page is not copied |
+| Field present on two pages | Only those images, but the field is no longer displayed |
+| Annotation with `Kids`, `IRT` or `Popup` | The value of a field from another page |
+| Metadata of an image | Its content, which may quote another page |
+| Bookmarks, attachment, title | Nothing |
+| Layers | The layer state is lost: hidden content becomes visible |
 
-Autre surprise : PDFium ne met pas à jour les références `Parent`, `Prev` et `First`. Dans la
-copie, elles visent un objet au hasard.
+Another surprise: PDFium does not update the `Parent`, `Prev` and `First` references. In the copy,
+they point to an arbitrary object.
 
-**Décision :** `lopdf` nettoie la copie. Chaque page ne garde que les ressources que son contenu
-cite, et ses champs deviennent de simples tampons, avec la même apparence.
+**Decision:** `lopdf` cleans the copy. Each page keeps only the resources its content refers to, and
+its fields become plain stamps with the same appearance.
 
-**Refusés**, car la copie pourrait garder un reste ou changer l'aspect d'une page :
+**Rejected**, because the copy could keep a remnant or change the look of a page:
 
-- calques ;
-- champ visible sans apparence à jour, ou case à cocher sans état enregistré ;
-- contenu commun à une page retirée, si le cadre ou les contenus qui le précèdent diffèrent
-  (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté, ainsi
-  qu'un petit contenu qui affiche un objet différent sur chaque page, comme pour les scans ;
-- image, formulaire ou motif tracé qui dépasse de la partie visible d'une page gardée, et qu'une page retirée
-  montre ailleurs : les navigateurs placent ainsi une image haute, entière, sur chaque page. Le
-  même objet enregistré plusieurs fois compte aussi. Un débord de 10 points (5 % du petit côté
-  sur une très petite page) est accepté, comme un fond placé au même endroit, à un point près.
-  Un emplacement impossible à calculer est refusé si une page retirée montre l'objet, comme un
-  PDF aux dessins trop nombreux à comparer ;
-- image dont l'espace de couleurs est un nom à chercher dans les ressources de la page, même seul
-  dans un tableau ;
-- dictionnaire de symboles JBIG2 commun à une image retirée ;
-- glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
-- contenu mal formé, de plus de 16 Mo par page une fois décompressé, ou dont une seule opération
-  réunit environ un million de valeurs.
-- petit fichier démesuré une fois lu : plus de 64 Mo de contenus (et 30 fois sa taille), d'immenses
-  ressources héritées par beaucoup de pages, ou une même longue annotation citée sans fin.
+- layers;
+- a visible field without an up-to-date appearance, or a checkbox without a saved state;
+- content shared with a removed page, if the page box or the contents before it differ (a large
+  sheet cut into pages). A shared header, drawn first, is accepted, and so is a small content stream
+  that displays a different object on each page, as in scans;
+- an image, form or vector pattern that extends beyond the visible part of a kept page, and that a
+  removed page shows elsewhere: this is how browsers place a tall image, in full, on every page.
+  The same object saved several times also counts. An overflow of 10 points (5% of the short side on
+  a very small page) is accepted, as is a background placed in the same position, to within one
+  point. A position that cannot be computed is rejected if a removed page shows the object, as is a
+  PDF with too many drawings to compare;
+- an image whose colour space is a name to look up in the page resources, even alone in an array;
+- a JBIG2 symbol dictionary shared with a removed image;
+- a glyph that displays anything other than a path or a one-bit mask;
+- malformed content, content over 16 MB per page once decompressed, or content in which a single
+  operation gathers about one million values;
+- a small file that becomes huge once read: more than 64 MB of content (and 30 times its size),
+  immense resources inherited by many pages, or the same long annotation referenced endlessly.
 
-Les métadonnées sont retirées partout, même dans les polices. Une liste de propriétés du contenu ne
-garde que ce qui décrit le texte de la page (`ActualText`, langue).
+Metadata is removed everywhere, even in fonts. A property list in the content keeps only what
+describes the text of the page (`ActualText`, language).
 
-**Limites connues, non détectées :**
+**Known limits, not detected:**
 
-- Une image ou un formulaire découpé à l'intérieur de la page, sans en dépasser : rien ne le
-  distingue d'un logo, et la partie cachée reste dans le fichier.
-- Une image qui dépasse d'une page gardée sans servir à une page retirée, ou au même endroit : sa
-  partie hors de la page reste dans le fichier.
-- Une planche recopiée en entier dans chaque page, avec le décalage écrit dans le même flux : les
-  flux ne sont alors plus identiques.
-- Une police incorporée garde la forme des caractères de tout le document, mais pas son texte.
+- An image or form clipped inside the page, without extending beyond it: nothing distinguishes it
+  from a logo, and the hidden part remains in the file.
+- An image that extends beyond a kept page without being used by a removed page, or in the same
+  position: the part outside the page remains in the file.
+- A large sheet copied in full into each page, with the offset written in the same stream: the
+  streams are then no longer identical.
+- An embedded font keeps the shapes of the characters of the whole document, but not its text.
