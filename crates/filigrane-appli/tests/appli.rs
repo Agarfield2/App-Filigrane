@@ -395,3 +395,27 @@ fn opacite_de_dix_pour_cent_au_moins() {
         }
     }
 }
+
+/// Word ou Acrobat gardent parfois le fichier pour eux.
+#[cfg(windows)]
+#[test]
+fn un_fichier_verrouille_est_explique() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (_d, chemins) = dossier(&[("a4.pdf", "a.pdf")]);
+    let session = Session::nouvelle(moteur());
+    session.ajouter(&chemins);
+    let _verrou = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&chemins[0])
+        .unwrap();
+    let mut texte = String::new();
+    session
+        .proteger(&reglages(), None, &mut |p| {
+            if let Progression::Echec { message, .. } = p {
+                texte = message.texte;
+            }
+        })
+        .unwrap();
+    assert!(texte.contains("ouvert dans un autre programme"), "{texte}");
+}

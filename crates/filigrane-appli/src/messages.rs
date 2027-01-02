@@ -72,6 +72,11 @@ impl From<&Erreur> for Message {
                 "Ce fichier a changé depuis son ajout. Retire-le, ajoute-le de nouveau, puis refais tes choix de pages et de zones.",
             ),
             Erreur::Annule => ("annule", "Traitement annulé."),
+            // Partage ou verrou refusé par Windows : Rust n'a pas de nom pour ces erreurs
+            Erreur::Io(e) if cfg!(windows) && matches!(e.raw_os_error(), Some(32 | 33)) => (
+                "acces",
+                "Ce fichier est ouvert dans un autre programme. Ferme-le, puis recommence.",
+            ),
             Erreur::Io(e) => match e.kind() {
                 ErrorKind::NotFound => (
                     "acces",
