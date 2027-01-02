@@ -14,6 +14,8 @@ export interface Fichier {
   message: string | null;
   /** Zones de chaque page, numérotée dès 0. */
   zones: Record<number, Zone[]>;
+  /** Pages gardées, triées et numérotées dès 0 ; `null` : toutes. */
+  gardees: number[] | null;
 }
 
 export interface Saisie {
@@ -56,6 +58,8 @@ interface Situation {
   logo: boolean;
   /** Voir `reunionActive`. */
   reunir: boolean;
+  /** Nom du premier fichier dont la saisie des pages est à corriger. */
+  pagesInvalides: string | null;
 }
 
 /** Vrai si le prochain traitement donnera un seul PDF. */
@@ -72,7 +76,7 @@ export function manquant(fichiers: Fichier[]): string | null {
 }
 
 /** Explique ce qui manque pour protéger, ou `null` si tout est prêt. */
-export function blocage({ fichiers, saisie, usage, logo, reunir }: Situation): string | null {
+export function blocage({ fichiers, saisie, usage, logo, reunir, pagesInvalides }: Situation): string | null {
   if (fichiers.length === 0) return "Ajoute un fichier pour commencer.";
   const compatibles = fichiers.filter((f) => usage === "identite" || !f.photo);
   // Photos comprises : leurs zones ne doivent pas se perdre sans prévenir
@@ -82,6 +86,7 @@ export function blocage({ fichiers, saisie, usage, logo, reunir }: Situation): s
   if (compatibles.length === 0) return "« Autre PDF » n'accepte que les PDF.";
   const absent = reunir ? manquant(fichiers) : null;
   if (absent) return absent;
+  if (pagesInvalides !== null) return `Corrige les pages à garder de ${pagesInvalides}.`;
   if (!compatibles.some((f) => f.etat === "pret")) {
     return compatibles.some((f) => f.etat === "mot_de_passe")
       ? "Saisis le mot de passe du PDF."
@@ -99,6 +104,64 @@ export const nombreZones = (f: Fichier) =>
 export function reprendreZones(liste: Fichier[], source: Fichier[]): Fichier[] {
   const connues = new Map(source.map((f) => [f.id, f.zones]));
   return liste.map((f) => ({ ...f, zones: connues.get(f.id) ?? f.zones }));
+}
+
+/** `liste`, avec les pages gardées de `source` pour les fichiers qu'elle connaît. */
+export function reprendrePages(liste: Fichier[], source: Fichier[]): Fichier[] {
+  const connues = new Map(source.map((f) => [f.id, f.gardees]));
+  return liste.map((f) => {
+    const gardees = connues.get(f.id);
+    // `null` est un choix : toutes les pages
+    return gardees === undefined ? f : { ...f, gardees };
+  });
+}
+
+/**
+ * « 1-2, 5 » donne [0, 1, 4] : numéros dès 0, triés, sans doublon. Un texte vide garde toutes
+ * les pages. `null` si la saisie est invalide.
+ */
+export function lirePages(texte: string, total: number): number[] | null {
+  if (texte.trim() === "") return Array.from({ length: total }, (_, i) => i);
+  const pages = new Set<number>();
+  for (const partie of texte.split(",")) {
+    const lue = /^\s*(\d+)\s*(?:-\s*(\d+)\s*)?$/.exec(partie);
+    if (!lue) return null;
+    const debut = Number(lue[1]);
+    const fin = Number(lue[2] ?? lue[1]);
+    // Avant de parcourir l'intervalle : il peut être immense
+    if (debut < 1 || fin > total || debut > fin) return null;
+    for (let n = debut; n <= fin; n++) pages.add(n - 1);
+  }
+  return [...pages].sort((a, b) => a - b);
+}
+
+/** L'inverse de `lirePages`, au propre : « 1-2, 5 ». */
+export function ecrirePages(gardees: number[] | null, total: number): string {
+  if (gardees === null) return total > 1 ? `1-${total}` : "1";
+  const suites: [number, number][] = [];
+  for (const page of gardees) {
+    const derniere = suites[suites.length - 1];
+    if (derniere && derniere[1] === page - 1) derniere[1] = page;
+    else suites.push([page, page]);
+  }
+  return suites.map(([a, b]) => (a === b ? `${a + 1}` : `${a + 1}-${b + 1}`)).join(", ");
+}
+
+/**
+ * Pages gardées après un clic sur « Garder cette page », ou `null` si la case ne doit rien faire :
+ * il faut garder au moins une page, et une saisie à corriger ne s'annule pas en silence.
+ */
+export function basculer(f: Fichier, page: number, garder: boolean, aCorriger: boolean): number[] | null {
+  if (aCorriger) return null;
+  const gardees = f.gardees ?? Array.from({ length: f.pages }, (_, i) => i);
+  const autres = gardees.filter((n) => n !== page);
+  const pages = garder ? [...autres, page].sort((a, b) => a - b) : autres;
+  return pages.length > 0 ? pages : null;
+}
+
+export function aidePages(total: number): string {
+  const exemple = total >= 5 ? "1-2, 5" : total > 2 ? "1-2" : "1";
+  return `Ce PDF a ${total} pages : écris par exemple ${exemple}.`;
 }
 
 export interface Point { x: number; y: number }
@@ -151,6 +214,46 @@ export class Envois {
     const echec = this.echec;
     this.echec = null;
     if (echec) throw echec.erreur;
+  }
+}
+
+/** Envoie les pages gardées de chaque fichier. Seul le dernier choix d'un fichier compte. */
+export class ChoixPages {
+  private readonly derniers = new Map<number, symbol>();
+
+  constructor(
+    private readonly moteur: {
+      definir(id: number, pages: number[]): Promise<unknown>;
+      lister(): Promise<Fichier[]>;
+    },
+    private readonly ecran: {
+      affiche(id: number): boolean;
+      /** Le dernier choix est refusé. `gardees` : celui du moteur, `undefined` s'il ne répond pas. */
+      retablir(id: number, gardees: number[] | null | undefined): void;
+    },
+  ) {}
+
+  /** Note le choix comme le plus récent et rend son envoi, à lancer plus tard. */
+  preparer(id: number, pages: number[]): () => Promise<void> {
+    const envoi = Symbol();
+    this.derniers.set(id, envoi);
+    return async () => {
+      try {
+        await this.moteur.definir(id, pages);
+      } catch (erreur) {
+        const liste = await this.moteur.lister().catch(() => null);
+        const connu = liste?.find((f) => f.id === id);
+        // Fichier retiré entre-temps : plus rien à signaler
+        if ((liste && !connu) || !this.ecran.affiche(id)) return;
+        // Après l'attente : un choix plus récent a pu être fait
+        if (this.derniers.get(id) === envoi) this.ecran.retablir(id, connu?.gardees);
+        throw erreur;
+      }
+    };
+  }
+
+  oublier(id: number): void {
+    this.derniers.delete(id);
   }
 }
 

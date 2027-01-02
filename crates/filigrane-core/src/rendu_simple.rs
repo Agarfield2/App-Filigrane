@@ -11,9 +11,9 @@ use std::path::Path;
 use image::DynamicImage;
 use pdfium_render::prelude::*;
 
-use crate::document::{est_pdf, lire_photo, ouvrir_pdf};
+use crate::document::{lire_photo, ouvrir_tranche};
 use crate::police::normaliser_texte;
-use crate::{Erreur, Moteur, Motif, OptionsSimple, Police};
+use crate::{extraire_pages, Erreur, Moteur, Motif, OptionsSimple, Pages, Police};
 
 /// Au-delà, le motif est espacé pour garder un fichier raisonnable.
 const REPETITIONS_MAX: f32 = 20_000.0;
@@ -54,23 +54,29 @@ struct Page {
     placement: Matrice,
 }
 
-/// Filigrane un PDF et renvoie le résultat.
+/// Filigrane le PDF contenu dans `octets` et renvoie le résultat.
 ///
+/// `garder` retire les autres pages avant tout le reste ; `None` : toutes.
 /// `seulement` limite le travail à une page, pour l'aperçu. `avant_page` est
 /// appelée avant chaque page ; son erreur arrête tout.
+#[allow(clippy::too_many_arguments)]
 pub fn filigraner_pdf(
     moteur: &Moteur,
-    source: &Path,
+    mut octets: Vec<u8>,
     mot_de_passe: Option<&str>,
+    garder: Option<&Pages>,
     opt: &OptionsSimple,
     police: &Police,
     seulement: Option<u32>,
     avant_page: &mut dyn FnMut(u32, u32) -> Result<(), Erreur>,
 ) -> Result<Vec<u8>, Erreur> {
-    if !est_pdf(source) {
-        return Err(Erreur::FormatNonPrisEnCharge);
+    let mut mot_de_passe = mot_de_passe;
+    if let Some(garder) = garder {
+        // La copie n'a plus de mot de passe
+        octets = extraire_pages(moteur, octets, mot_de_passe, garder)?;
+        mot_de_passe = None;
     }
-    let pages = mesurer(&ouvrir_pdf(moteur, source, mot_de_passe)?)?;
+    let pages = mesurer(&ouvrir_tranche(moteur, &octets, mot_de_passe)?)?;
     let logo = match &opt.motif {
         Motif::Logo(chemin) => Some(charger_logo(chemin, opt)?),
         Motif::Texte(_) => None,
@@ -99,7 +105,6 @@ pub fn filigraner_pdf(
         };
         poses.push((index as c_int, calque, page.placement));
     }
-    let octets = std::fs::read(source)?;
     let mut ajouter = |octets: &[u8], mdp: Option<&str>| {
         poser(
             moteur,
@@ -249,6 +254,14 @@ fn composer(
         (None, None) => 8.0 / ratio,
     };
     let h = w * ratio;
+    // Un motif est toujours centré sur la page : s'il dépasse, les autres aussi, et
+    // aucun ne serait lisible en entier
+    if w * cos + h * sin > largeur || w * sin + h * cos > hauteur {
+        return Err(match logo {
+            Some(_) => Erreur::LogoTropGrand,
+            None => Erreur::TexteTropLong,
+        });
+    }
     let tuile = match logo {
         Some(logo) => tuile_logo(moteur, logo, w, h)?,
         None => tuile_texte(moteur, &texte, w, h, opt, police)?,
@@ -509,7 +522,7 @@ unsafe fn copier(moteur: &Moteur, doc: FPDF_DOCUMENT) -> Result<Vec<u8>, Erreur>
     Ok(tampon.octets)
 }
 
-fn sans_protection(
+pub(crate) fn sans_protection(
     moteur: &Moteur,
     octets: &[u8],
     mot_de_passe: Option<&str>,

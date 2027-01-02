@@ -194,7 +194,7 @@ fn le_resultat_porte_les_zones_de_la_session() {
     let (d, _, s, ids) = session(&[("a4.pdf", "a.pdf")]);
     s.definir_zones(ids[0], 0, &[A]).unwrap();
     let mut r = reglages();
-    r.apparence.opacite = Some(0.01);
+    r.apparence.opacite = Some(0.1);
     assert_eq!(s.proteger(&r, None, &mut |_| {}).unwrap().reussis, 1);
     let image = Document::ouvrir(moteur(), &d.path().join("a_filigrane.pdf"), None)
         .unwrap()

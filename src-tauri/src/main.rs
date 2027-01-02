@@ -59,6 +59,7 @@ fn main() {
             commandes::deplacer,
             commandes::definir_mot_de_passe,
             commandes::definir_zones,
+            commandes::definir_pages,
             commandes::repeter_zones,
             commandes::effacer_zones,
             commandes::choisir_chemin,

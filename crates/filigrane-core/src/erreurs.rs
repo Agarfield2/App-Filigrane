@@ -9,6 +9,8 @@ pub enum Erreur {
     CaractereManquant(char),
     #[error("le texte ne tient pas en entier sur la page")]
     TexteTropLong,
+    #[error("le logo ne tient pas en entier sur la page")]
+    LogoTropGrand,
     #[error("format non pris en charge")]
     FormatNonPrisEnCharge,
     #[error("PDF protégé par un mot de passe")]
@@ -27,6 +29,10 @@ pub enum Erreur {
     PoliceIllisible,
     #[error("zones masquées impossibles avec ce style")]
     MasquageImpossible,
+    #[error("choix de pages invalide")]
+    PagesInvalides,
+    #[error("pages impossibles à séparer")]
+    PagesImpossibles,
     #[error("fichier modifié depuis son ajout")]
     FichierModifie,
     #[error("traitement annulé")]

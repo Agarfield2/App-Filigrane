@@ -42,13 +42,21 @@
           <div id="cadre" tabindex="0" role="group" aria-label="Page">
             <div id="feuille" hidden><img id="page" alt="" draggable="false" /><div id="calque"></div></div>
           </div>
+          <p id="page-retiree" hidden>Page retirée</p>
           <p id="apercu-message" class="aide" role="status">L'aperçu apparaîtra ici.</p>
         </div>
         <nav id="pages" aria-label="Pages" hidden>
           <button type="button" id="precedente" aria-label="Page précédente">◀</button>
           <span id="numero"></span>
           <button type="button" id="suivante" aria-label="Page suivante">▶</button>
+          <label class="case"><input type="checkbox" id="garder-page" autocomplete="off" /> Garder cette page</label>
         </nav>
+        <div id="choix-pages" hidden>
+          <label for="pages-gardees">Pages à garder</label>
+          <input id="pages-gardees" autocomplete="off" spellcheck="false" aria-describedby="pages-erreur" />
+          <span id="pages-compte"></span>
+          <span id="pages-erreur" role="status"></span>
+        </div>
         <div id="zones" role="group" aria-label="Zones masquées" hidden>
           <span id="zones-nombre"></span>
           <button type="button" id="repeter-pages" class="discret">Répéter sur toutes les pages</button>
@@ -85,6 +93,11 @@
           Le texte du PDF reste sélectionnable, mais ce filigrane s'enlève facilement. Le PDF garde
           aussi ses métadonnées et ses pièces jointes. Pour une pièce d'identité, choisis l'autre option.
         </p>
+        <p id="pages-avertissement" class="note" role="status" hidden>
+          Exception : les fichiers dont tu retires des pages ne gardent ni les signets, ni les liens
+          entre pages, ni les pièces jointes, ni les propriétés du PDF. Leurs champs de formulaire ne
+          sont plus remplissables.
+        </p>
 
         <p id="zones-bloquees" class="note" role="status" hidden>
           <span></span>
@@ -103,7 +116,7 @@
                 <option value="choix">Autre…</option>
               </select></label>
             <label id="bloc-couleur" hidden>Teinte <input type="color" id="couleur" value="#1d3a6b" /></label>
-            <label>Opacité (%) <input id="opacite" type="number" min="1" max="100" placeholder="Auto" /></label>
+            <label>Opacité (%) <input id="opacite" type="number" min="10" max="100" placeholder="Auto" /></label>
             <label><span id="nom-taille">Taille (points)</span>
               <input id="taille" type="number" min="1" max="1000" step="0.5" placeholder="Auto" /></label>
             <label>Inclinaison (°) <input id="angle" type="number" min="-180" max="180" placeholder="Auto" /></label>

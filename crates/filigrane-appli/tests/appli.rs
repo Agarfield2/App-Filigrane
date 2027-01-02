@@ -126,6 +126,8 @@ fn chaque_erreur_a_un_message_clair() {
         Erreur::PhotoIllisible,
         Erreur::PoliceIllisible,
         Erreur::MasquageImpossible,
+        Erreur::PagesInvalides,
+        Erreur::PagesImpossibles,
         Erreur::FichierModifie,
         Erreur::Annule,
         Erreur::Io(acces),
@@ -373,4 +375,23 @@ fn un_fichier_retire_peut_etre_ajoute_de_nouveau() {
     assert_eq!(s.ajouter(&chemins).len(), 2);
     s.vider();
     assert_eq!(s.ajouter(&chemins).len(), 2);
+}
+
+/// Plus bas, le filigrane serait presque invisible, mais annoncé comme réussi.
+#[test]
+fn opacite_de_dix_pour_cent_au_moins() {
+    for usage in [Usage::Identite, Usage::Interne] {
+        let style = |opacite| {
+            let mut r = reglages();
+            (r.apparence.usage, r.apparence.opacite) = (usage, opacite);
+            r.style(None, None).map_err(|e| Message::from(e).texte)
+        };
+        for acceptee in [None, Some(0.1), Some(1.0)] {
+            assert!(style(acceptee).is_ok(), "{acceptee:?}");
+        }
+        for refusee in [0.0, 0.01, 0.09] {
+            let texte = style(Some(refusee)).unwrap_err();
+            assert!(texte.contains("10 % au moins"), "{refusee} : {texte}");
+        }
+    }
 }

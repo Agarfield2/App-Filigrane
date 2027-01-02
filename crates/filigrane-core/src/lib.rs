@@ -7,6 +7,7 @@ mod fichiers;
 #[cfg(windows)]
 mod memoire;
 mod options;
+mod pages;
 mod parametres;
 mod police;
 mod rendu_etat;
@@ -21,6 +22,7 @@ pub use fichiers::{est_accepte, est_photo, fichiers_du_dossier};
 #[cfg(windows)]
 pub use memoire::plafonner_memoire;
 pub use options::{composer_texte, Couleur, Motif, OptionsEtat, OptionsSimple, Style, Teinte};
+pub use pages::{extraire_pages, Pages};
 pub use parametres::ParametresRendu;
 pub use police::{normaliser_texte, Police};
 pub use rendu_etat::filigraner;

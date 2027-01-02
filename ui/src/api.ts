@@ -33,6 +33,8 @@ export const apercu = (id: number, page: number, reglages: Reglages, fin: boolea
   invoke<ArrayBuffer>("apercu", { id, page, reglages, fin });
 export const definirZones = (id: number, page: number, zones: Zone[]) =>
   invoke<Fichier>("definir_zones", { id, page, zones });
+/** Pages à garder, numérotées dès 0. */
+export const definirPages = (id: number, pages: number[]) => invoke<Fichier>("definir_pages", { id, pages });
 export const repeterZones = (id: number, page: number, portee: "pages" | "fichiers") =>
   invoke<{ fichiers: Fichier[]; ignores: number }>("repeter_zones", { id, page, portee });
 /** `null` : les zones de tous les fichiers. */

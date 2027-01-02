@@ -149,6 +149,11 @@ pub fn definir_zones(
 }
 
 #[tauri::command]
+pub fn definir_pages(etat: State<Application>, id: u32, pages: Vec<u32>) -> Reponse<FichierVu> {
+    etat.session()?.definir_pages(id, &pages)
+}
+
+#[tauri::command]
 pub fn repeter_zones(
     etat: State<Application>,
     id: u32,

@@ -14,7 +14,8 @@ fn reste_raisonnable_avec_un_motif_minuscule() {
     let depart = std::time::Instant::now();
     let pdf = filigraner_pdf(
         moteur,
-        &donnee("geant.pdf"),
+        std::fs::read(donnee("geant.pdf")).unwrap(),
+        None,
         None,
         &opt,
         &police,

@@ -37,6 +37,10 @@ impl From<&Erreur> for Message {
                 "texte",
                 "Ce texte ne tient pas en entier sur la page. Raccourcis-le, ou réduis la taille ou l'espacement.",
             ),
+            Erreur::LogoTropGrand => (
+                "reglage",
+                "Ce logo ne tient pas en entier sur la page. Réduis sa taille.",
+            ),
             Erreur::FormatNonPrisEnCharge => (
                 "format",
                 "Ce format n'est pas pris en charge. Utilise un PDF, JPG ou PNG.",
@@ -58,9 +62,14 @@ impl From<&Erreur> for Message {
                 "masquage",
                 "Les zones masquées demandent le choix « Pièce d'identité, justificatif ».",
             ),
+            Erreur::PagesInvalides => ("pages", "Ce choix de pages n'est pas valable."),
+            Erreur::PagesImpossibles => (
+                "pages",
+                "Les pages de ce PDF ne peuvent pas être séparées sans risque. Garde-les toutes, ou choisis « Pièce d'identité, justificatif ».",
+            ),
             Erreur::FichierModifie => (
                 "masquage",
-                "Ce fichier a changé depuis son ajout. Retire-le, ajoute-le de nouveau, puis replace les zones.",
+                "Ce fichier a changé depuis son ajout. Retire-le, ajoute-le de nouveau, puis refais tes choix de pages et de zones.",
             ),
             Erreur::Annule => ("annule", "Traitement annulé."),
             Erreur::Io(e) => match e.kind() {
