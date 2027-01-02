@@ -63,10 +63,18 @@ pub struct Reglages {
     pub apparence: Apparence,
 }
 
+/// Plus bas, le filigrane est presque invisible.
+const OPACITE_MIN: f32 = 0.1;
+
 impl Reglages {
     /// `logo` ne sert qu'aux documents internes.
     pub fn style(&self, logo: Option<&Path>, police: Option<&Path>) -> Result<Style, Erreur> {
         let a = &self.apparence;
+        if a.opacite.is_some_and(|o| o < OPACITE_MIN) {
+            return Err(Erreur::OptionInvalide {
+                champ: "opacité, 10 % au moins",
+            });
+        }
         let couleur = match a.teinte.as_str() {
             "auto" => None,
             "gris" => Some(Couleur::GRIS),
