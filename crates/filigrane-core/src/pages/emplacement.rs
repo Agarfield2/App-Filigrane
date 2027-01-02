@@ -12,7 +12,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::lecture::parcourir;
 use super::original::{clair, cotes, emballage, empreinte};
-use super::{contenu, decoder, porteur, refus, Pages, CONTENU_MAX};
+use super::{contenu, decoder, porteur, refus, Lecture, Pages, CONTENU_MAX};
 use crate::Erreur;
 
 /// Débord accepté autour de la partie visible, en points. Un fond perdu d'imprimeur
@@ -38,7 +38,11 @@ const PROFONDEUR_MAX: usize = 50;
 
 /// Refuse un objet qui dépasse nettement d'une page gardée, et qu'une page retirée
 /// montre ailleurs. Un emplacement impossible à calculer compte comme un dépassement.
-pub(super) fn refuser_debords(doc: &Document, garder: &Pages) -> Result<(), Erreur> {
+pub(super) fn refuser_debords(
+    doc: &Document,
+    garder: &Pages,
+    lecture: Lecture,
+) -> Result<(), Erreur> {
     let mut pages = Vec::new();
     for id in doc.page_iter() {
         pages.push(doc.get_dictionary(id).map_err(refus)?);
@@ -52,6 +56,7 @@ pub(super) fn refuser_debords(doc: &Document, garder: &Pages) -> Result<(), Erre
         programmes: HashMap::new(),
         retenus: 0,
         travail: 0,
+        lecture,
         empreintes: HashMap::new(),
     };
     // Par dimensions, puis par données : seules celles d'images de même taille sont lues
@@ -283,6 +288,7 @@ struct Lecteur<'d> {
     /// Appels de tous ces programmes.
     retenus: usize,
     travail: usize,
+    lecture: Lecture,
     empreintes: HashMap<ObjectId, u64>,
 }
 
@@ -293,7 +299,9 @@ impl<'d> Lecteur<'d> {
             ressources: self.dictionnaire(porteur(self.doc, page, b"Resources")?, b"Resources"),
             vues: HashMap::new(),
         };
-        let programme = Programme::lire(&contenu(self.doc, page)?)?;
+        let contenu = contenu(self.doc, page)?;
+        self.lecture.compter(&contenu)?;
+        let programme = Programme::lire(&contenu)?;
         let ressources = releve.ressources;
         let mut ancetres = Vec::new();
         self.executer(
@@ -394,7 +402,9 @@ impl<'d> Lecteur<'d> {
         if let Some(programme) = self.programmes.get(&id) {
             return Ok(programme.clone());
         }
-        let programme = Rc::new(Programme::lire(&decoder(flux, CONTENU_MAX)?)?);
+        let contenu = decoder(flux, CONTENU_MAX)?;
+        self.lecture.compter(&contenu)?;
+        let programme = Rc::new(Programme::lire(&contenu)?);
         self.retenus += programme.appels.len();
         if self.retenus > APPELS_MAX {
             return Err(Erreur::PagesImpossibles);
@@ -562,6 +572,11 @@ impl<'d> Lecteur<'d> {
             let programme = self.programme(id, flux)?;
             let matrice = self.valeurs(&flux.dict, b"Matrix", Some(IDENTITE));
             let depart = matrice.zip(depart).map(|(m, d)| composer(m, d));
+            if !programme.emballage {
+                self.travailler(TRAVAIL_DESSIN)?;
+                let cadre = self.valeurs(&flux.dict, b"BBox", None);
+                releve.noter(Objet::Flux(id), depart, cadre);
+            }
             return self.entrer(
                 releve, id, &flux.dict, &programme, ressources, depart, ancetres,
             );

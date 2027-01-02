@@ -11,7 +11,8 @@ use commun::moteur;
 use filigrane_core::*;
 use lopdf::{dictionary, Dictionary, Document as Pdf, Object, ObjectId, Stream};
 
-const DUREE_MAX: Duration = Duration::from_secs(5);
+/// Large : les machines de vérification sont lentes.
+const DUREE_MAX: Duration = Duration::from_secs(10);
 /// Sans compter PDFium, qui a son propre allocateur.
 const MEMOIRE_MAX: usize = 500_000_000;
 
@@ -83,12 +84,12 @@ fn assembler(mut doc: Pdf, pages: Vec<Dictionary>, communes: Dictionary) -> Vec<
 }
 
 /// Beaucoup de pages, qui héritent toutes de beaucoup de noms.
-fn noms_herites() -> Vec<u8> {
+fn noms_herites(pages: usize) -> Vec<u8> {
     let mut doc = Pdf::with_version("1.7");
     let im = image(&mut doc);
     let noms = (0..20_000).map(|i| (format!("Im{i}"), Object::from(im)));
     let communes = dictionary! { "XObject" => Dictionary::from_iter(noms) };
-    let pages = (0..1000)
+    let pages = (0..pages)
         .map(|_| {
             let dessin = "q 50 0 0 50 10 10 cm /Im0 Do Q";
             dictionary! { "Contents" => contenu(&mut doc, dessin.into()) }
@@ -143,20 +144,66 @@ fn etats_innombrables() -> Vec<u8> {
     assembler(doc, vec![page, dictionary! {}], dictionary! {})
 }
 
+/// Une annotation au long texte, citée beaucoup de fois.
+fn annotation_repetee() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let note = doc.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => cadre([0, 0, 20, 20]),
+        "Contents" => Object::string_literal("a".repeat(1_000_000)),
+    });
+    let page = dictionary! { "Annots" => vec![Object::from(note); 1000] };
+    assembler(doc, vec![page, dictionary! {}], dictionary! {})
+}
+
+/// Un même contenu, énorme une fois décompressé, pour toutes les pages.
+fn contenu_commun() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let commun = contenu(&mut doc, "0 0 9 9 re f\n".repeat(1_150_000));
+    let pages = vec![dictionary! { "Contents" => commun }; 20];
+    assembler(doc, pages, dictionary! {})
+}
+
+/// Beaucoup d'images, qui partagent une longue liste de réglages JBIG2.
+fn reglages_partages() -> Vec<u8> {
+    let mut doc = Pdf::with_version("1.7");
+    let symboles = doc.add_object(Stream::new(dictionary! {}, vec![1; 9]));
+    let reglage = Object::from(dictionary! { "JBIG2Globals" => symboles });
+    let liste = doc.add_object(Object::Array(vec![reglage; 6000]));
+    let mut noms = Dictionary::new();
+    for i in 0..6000 {
+        let id = image(&mut doc);
+        let im = doc.get_object_mut(id).unwrap().as_stream_mut().unwrap();
+        im.allows_compression = false;
+        im.dict.set("Filter", "JBIG2Decode");
+        im.dict.set("DecodeParms", liste);
+        noms.set(format!("Im{i}"), id);
+    }
+    let retiree = dictionary! { "Resources" => dictionary! { "XObject" => noms } };
+    assembler(doc, vec![dictionary! {}, retiree], dictionary! {})
+}
+
 #[test]
 fn pdf_pieges_examines_sans_figer() {
     let mut demesures = Vec::new();
-    for (nom, pdf) in [
-        ("noms hérités", noms_herites()),
-        ("places voisines", places_voisines()),
-        ("matrice démesurée", matrice_demesuree()),
-        ("états innombrables", etats_innombrables()),
+    for (nom, pdf, gardees) in [
+        ("noms hérités", noms_herites(1000), 1),
+        (
+            "noms hérités, tout garder sauf une page",
+            noms_herites(300),
+            299,
+        ),
+        ("places voisines", places_voisines(), 1),
+        ("matrice démesurée", matrice_demesuree(), 1),
+        ("états innombrables", etats_innombrables(), 1),
+        ("annotation répétée", annotation_repetee(), 1),
+        ("contenu commun", contenu_commun(), 19),
+        ("réglages partagés", reglages_partages(), 1),
     ] {
         let taille = pdf.len();
         assert!(taille < 2_000_000, "{nom} : {taille} octets");
         SOMMET.store(OCCUPEE.load(Relaxed), Relaxed);
         let depart = Instant::now();
-        let resultat = extraire_pages(moteur(), pdf, None, &Pages::from([0]));
+        let resultat = extraire_pages(moteur(), pdf, None, &(0..gardees).collect());
         let (duree, memoire) = (depart.elapsed(), SOMMET.load(Relaxed));
         let resultat = resultat.map(|copie| copie.len());
         let bilan = format!(

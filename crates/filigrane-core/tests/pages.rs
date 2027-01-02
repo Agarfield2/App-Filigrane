@@ -993,6 +993,62 @@ fn image_etalee_par_un_detour_refusee() {
     verifier_choix_refuses("image en ligne", &pdf, &[&[0], &[1]]);
 }
 
+/// Trois pages remplies par un même motif tracé, haut de 600, que `Matrix` décale.
+#[test]
+fn motif_trace_etale_refuse() {
+    let mut doc = nouveau();
+    let trace = "BT /F1 24 Tf 20 500 Td (SECRET-1) Tj 0 -200 Td (SECRET-2) Tj \
+         0 -200 Td (SECRET-3) Tj ET";
+    let pages = [-400, -200, 0]
+        .map(|y| {
+            let motif = dictionary! {
+                "Type" => "Pattern", "PatternType" => 1, "PaintType" => 1, "TilingType" => 1,
+                "BBox" => cadre([0, 0, 200, 600]), "XStep" => 200, "YStep" => 600,
+                "Matrix" => [1, 0, 0, 1, 0, y].map(Object::from).to_vec(),
+                "Resources" => dictionary! {},
+            };
+            let motifs = dictionary! { "P" => doc.add_object(flux(motif, trace)) };
+            let contenu = format!("/Pattern cs /P scn 0 0 200 200 re f % {y}");
+            dictionary! {
+                "Contents" => doc.add_object(flux(dictionary! {}, contenu)),
+                "Resources" => dictionary! { "Pattern" => motifs },
+            }
+        })
+        .to_vec();
+    let pdf = assembler(doc, pages, dictionary! {});
+    verifier_choix_refuses("motif tracé", &pdf, &[&[0], &[1], &[2]]);
+}
+
+/// InDesign, par exemple, décrit ainsi les images placées.
+#[test]
+fn proprietes_du_contenu_nettoyees() {
+    let mut doc = nouveau();
+    let xmp = dictionary! { "Type" => "Metadata", "Subtype" => "XML" };
+    let xmp = doc.add_object(flux(xmp, "AUTEUR-1"));
+    let police = doc.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica", "Metadata" => xmp,
+    });
+    let liste = doc.add_object(dictionary! {
+        "Metadata" => xmp, "Prive" => Object::string_literal("PRIVE-1"),
+        "ActualText" => Object::string_literal("VISIBLE-1"),
+    });
+    let contenu = "/Place /MC0 BDC BT /F1 24 Tf 20 20 Td (abc) Tj ET EMC";
+    let page = dictionary! {
+        "Contents" => doc.add_object(flux(dictionary! {}, contenu)),
+        "Resources" => dictionary! {
+            "Properties" => dictionary! { "MC0" => liste },
+            "Font" => dictionary! { "F1" => police },
+        },
+    };
+    let pdf = assembler(doc, vec![page, dictionary! {}], dictionary! {});
+    let copie = extraire(pdf.clone(), &[0]).unwrap();
+    let restes = ["AUTEUR-1", "PRIVE-1"].map(|m| contient(&copie, m));
+    assert_eq!(restes, [false, false]);
+    // Le texte de remplacement appartient à la page gardée
+    assert!(contient(&copie, "VISIBLE-1"));
+    assert!(rendre(&pdf) == rendre(&copie));
+}
+
 #[test]
 fn emplacement_inconnu_refuse() {
     // Emplacement illisible

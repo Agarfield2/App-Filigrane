@@ -8,7 +8,10 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 
 use super::emplacement::refuser_debords;
 use super::lecture::parcourir;
-use super::{decoder, morceaux, porteur, refus, Pages, CONTENU_MAX};
+use super::{
+    decoder, morceaux, place, porteur, refus, Lecture, Pages, CATEGORIES, CONTENU_MAX, HERITABLES,
+    HERITAGE_MAX,
+};
 use crate::Erreur;
 
 pub(super) struct Original {
@@ -32,11 +35,44 @@ pub(super) fn examiner(octets: &[u8], garder: &Pages, total: u32) -> Result<Orig
         return Err(Erreur::PagesImpossibles);
     }
     refuser_planches(&doc, garder, total)?;
-    refuser_debords(&doc, garder)?;
+    refuser_heritages(&doc, garder)?;
+    refuser_debords(&doc, garder, Lecture::nouvelle(octets.len()))?;
     Ok(Original {
         perimees: apparences_perimees(&doc, catalogue),
         images_jbig2: images_jbig2(&doc)?,
     })
+}
+
+/// PDFium recopie dans chaque page gardée ce qu'elle hérite : un petit fichier peut
+/// ainsi épuiser la mémoire.
+fn refuser_heritages(doc: &Document, garder: &Pages) -> Result<(), Erreur> {
+    let mut total = 0;
+    for (_, id) in (0u32..)
+        .zip(doc.page_iter())
+        .filter(|(n, _)| garder.contains(n))
+    {
+        let page = doc.get_dictionary(id).map_err(refus)?;
+        for cle in HERITABLES {
+            let Ok(valeur) = porteur(doc, page, cle.as_bytes())?.get_deref(cle.as_bytes(), doc)
+            else {
+                continue;
+            };
+            total += place(valeur);
+            if let Ok(ressources) = valeur.as_dict() {
+                let citees = CATEGORIES
+                    .iter()
+                    .filter_map(|c| ressources.get(c.as_bytes()).ok());
+                let citees = citees.filter(|c| c.as_reference().is_ok());
+                total += citees
+                    .filter_map(|c| Some(place(doc.dereference(c).ok()?.1)))
+                    .sum::<usize>();
+            }
+            if total > HERITAGE_MAX {
+                return Err(Erreur::PagesImpossibles);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn apparences_perimees(doc: &Document, catalogue: &Dictionary) -> bool {
@@ -66,6 +102,8 @@ impl Original {
     }
 }
 
+const REGLAGES_MAX: usize = 100;
+
 fn images_jbig2(doc: &Document) -> Result<Vec<ImageJbig2>, Erreur> {
     let mut images = Vec::new();
     let mut symboles_lus = HashMap::new();
@@ -80,6 +118,10 @@ fn images_jbig2(doc: &Document) -> Result<Vec<ImageJbig2>, Erreur> {
             Object::Array(liste) => liste.as_slice(),
             seul => std::slice::from_ref(seul),
         };
+        // Un réglage par filtre : personne n'en enchaîne autant
+        if reglages.len() > REGLAGES_MAX {
+            return Err(Erreur::PagesImpossibles);
+        }
         for reglage in reglages {
             let (_, reglage) = doc.dereference(reglage).map_err(refus)?;
             let Some(symboles) = reglage

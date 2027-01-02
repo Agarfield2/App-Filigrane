@@ -31,6 +31,29 @@ const CONTENU_MAX: usize = 16 * 1024 * 1024;
 /// Place des noms retenus pour tout le document, en octets.
 const NOMS_MAX: usize = 64 * 1024 * 1024;
 
+/// Place de ce que les pages gardées héritent ou partagent, recopié pour chacune.
+const HERITAGE_MAX: usize = 256 * 1024 * 1024;
+/// Place des annotations gardées : une même annotation peut être citée sans fin.
+const ANNOTATIONS_MAX: usize = 64 * 1024 * 1024;
+
+/// Contenus décodés qu'il reste permis de lire, en octets. Un même contenu compte à
+/// chaque lecture : un petit fichier peut le citer sur toutes ses pages.
+struct Lecture(usize);
+
+impl Lecture {
+    /// Un gros document a droit à plus : un contenu ordinaire se compresse bien moins
+    /// de 30 fois.
+    fn nouvelle(fichier: usize) -> Lecture {
+        Lecture(64 * 1024 * 1024 + fichier.saturating_mul(30))
+    }
+
+    fn compter(&mut self, contenu: &[u8]) -> Result<(), Erreur> {
+        let reste = self.0.checked_sub(contenu.len());
+        self.0 = reste.ok_or(Erreur::PagesImpossibles)?;
+        Ok(())
+    }
+}
+
 /// Ressource citée par un contenu : sa catégorie, puis son nom.
 type Nom = (&'static str, Vec<u8>);
 
@@ -45,6 +68,9 @@ const CATEGORIES: [&str; 7] = [
 ];
 /// Utilisés sans être cités.
 const COULEURS_PAR_DEFAUT: [&str; 3] = ["DefaultGray", "DefaultRGB", "DefaultCMYK"];
+/// Ce qu'une liste de propriétés dit du texte de la page. Le reste ne s'affiche pas,
+/// et peut décrire tout le document.
+const CLES_PROPRIETES: [&str; 5] = ["MCID", "ActualText", "Alt", "E", "Lang"];
 const HERITABLES: [&str; 4] = ["Resources", "MediaBox", "CropBox", "Rotate"];
 const CLES_PAGE: [&str; 13] = [
     "Type",
@@ -122,6 +148,8 @@ fn nettoyer(octets: &[u8], original: Original) -> Result<Vec<u8>, Erreur> {
         doc: Document::load_mem(octets).map_err(refus)?,
         cites: HashMap::new(),
         poids: 0,
+        annotations: 0,
+        lecture: Lecture::nouvelle(octets.len()),
         original,
     };
     let pages: Vec<_> = nettoyage.doc.page_iter().collect();
@@ -137,6 +165,10 @@ fn nettoyer(octets: &[u8], original: Original) -> Result<Vec<u8>, Erreur> {
     let racine = doc.trailer.get(b"Root").map_err(refus)?.clone();
     doc.trailer = Dictionary::from_iter([("Root", racine)]);
     for objet in doc.objects.values_mut() {
+        // Une police ou une liste de propriétés peut aussi en porter
+        if est_description(objet) {
+            *objet = Object::Null;
+        }
         if let Object::Stream(flux) = objet {
             for cle in CLES_ANNEXES {
                 flux.dict.remove(cle.as_bytes());
@@ -150,6 +182,28 @@ fn nettoyer(octets: &[u8], original: Original) -> Result<Vec<u8>, Erreur> {
     let mut resultat = Vec::new();
     doc.save_to(&mut resultat)?;
     Ok(resultat)
+}
+
+/// Flux de métadonnées : auteur, titre, historique…
+fn est_description(objet: &Object) -> bool {
+    let Object::Stream(flux) = objet else {
+        return false;
+    };
+    let est =
+        |cle: &[u8], nom: &[u8]| flux.dict.get(cle).and_then(Object::as_name).ok() == Some(nom);
+    est(b"Type", b"Metadata") || est(b"Subtype", b"XML")
+}
+
+/// Place approximative d'une valeur en mémoire, sans suivre ses références.
+fn place(objet: &Object) -> usize {
+    let dans = |dict: &Dictionary| -> usize { dict.iter().map(|(k, v)| k.len() + place(v)).sum() };
+    100 + match objet {
+        Object::String(octets, _) | Object::Name(octets) => octets.len(),
+        Object::Array(liste) => liste.iter().map(place).sum(),
+        Object::Dictionary(dict) => dans(dict),
+        Object::Stream(flux) => dans(&flux.dict) + flux.content.len(),
+        _ => 0,
+    }
 }
 
 /// Dernier filet : rien d'inattendu ne doit rester accessible.
@@ -214,6 +268,9 @@ struct Nettoyage {
     cites: HashMap<ObjectId, Rc<Cites>>,
     /// Place occupée par `cites`.
     poids: usize,
+    /// Place occupée par les annotations gardées.
+    annotations: usize,
+    lecture: Lecture,
     original: Original,
 }
 
@@ -237,13 +294,20 @@ impl Nettoyage {
             let mut gardees = Vec::new();
             for annotation in annotations.as_array().map_err(refus)? {
                 if let Some(a) = self.annotation(annotation, &mut parcours)? {
+                    let a = Object::Dictionary(a);
+                    self.annotations += place(&a);
+                    if self.annotations > ANNOTATIONS_MAX {
+                        return Err(Erreur::PagesImpossibles);
+                    }
                     gardees.push(Object::Reference(self.doc.add_object(a)));
                 }
             }
             page.set("Annots", gardees);
         }
 
-        let cites = noms_cites(&contenu(&self.doc, &page)?)?;
+        let contenu = contenu(&self.doc, &page)?;
+        self.lecture.compter(&contenu)?;
+        let cites = noms_cites(&contenu)?;
         self.citer(&mut parcours, id, &cites.noms)?;
         while let Some((flux, appelant)) = parcours.a_lire.pop() {
             if !parcours.lus.insert((flux, appelant)) {
@@ -285,7 +349,9 @@ impl Nettoyage {
         if let Some(cites) = self.cites.get(&id) {
             return Ok(cites.clone());
         }
-        let cites = Rc::new(noms_cites(&decoder(self.flux(id)?, CONTENU_MAX)?)?);
+        let contenu = decoder(self.flux(id)?, CONTENU_MAX)?;
+        self.lecture.compter(&contenu)?;
+        let cites = Rc::new(noms_cites(&contenu)?);
         self.poids += cites.poids;
         if self.poids > NOMS_MAX {
             return Err(Erreur::PagesImpossibles);
@@ -303,12 +369,30 @@ impl Nettoyage {
             let ressources = ressources.as_dict().map_err(refus)?;
             for categorie in CATEGORIES {
                 if let Some(dict) = self.lire(ressources.get(categorie.as_bytes()).ok())? {
-                    let dict = dict.as_dict().map_err(refus)?.clone();
+                    let mut dict = dict.as_dict().map_err(refus)?.clone();
+                    if categorie == "Properties" {
+                        for (_, liste) in dict.iter_mut() {
+                            *liste = self.proprietes(liste)?;
+                        }
+                    }
                     portee.ressources.insert(categorie, dict);
                 }
             }
         }
         Ok(portee)
+    }
+
+    fn proprietes(&self, liste: &Object) -> Result<Object, Erreur> {
+        let mut propres = Dictionary::new();
+        if let Some(Object::Dictionary(liste)) = self.lire(Some(liste))? {
+            for cle in CLES_PROPRIETES {
+                let valeur = self.lire(liste.get(cle.as_bytes()).ok())?;
+                if let Some(valeur @ (Object::String(..) | Object::Integer(_))) = valeur {
+                    propres.set(cle, valeur);
+                }
+            }
+        }
+        Ok(propres.into())
     }
 
     /// Ressources utilisées par `porteur` : les siennes, sinon celles de l'appelant.

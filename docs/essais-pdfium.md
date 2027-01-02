@@ -38,7 +38,7 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 - contenu commun à une page retirée, si le cadre ou les contenus qui le précèdent diffèrent
   (planche découpée en pages). Un en-tête commun, dessiné en premier, est accepté, ainsi
   qu'un petit contenu qui affiche un objet différent sur chaque page, comme pour les scans ;
-- image ou formulaire qui dépasse de la partie visible d'une page gardée, et qu'une page retirée
+- image, formulaire ou motif tracé qui dépasse de la partie visible d'une page gardée, et qu'une page retirée
   montre ailleurs : les navigateurs placent ainsi une image haute, entière, sur chaque page. Le
   même objet enregistré plusieurs fois compte aussi. Un débord de 10 points (5 % du petit côté
   sur une très petite page) est accepté, comme un fond placé au même endroit, à un point près.
@@ -50,6 +50,11 @@ cite, et ses champs deviennent de simples tampons, avec la même apparence.
 - glyphe qui affiche autre chose qu'un tracé ou un masque d'un bit ;
 - contenu mal formé, de plus de 16 Mo par page une fois décompressé, ou dont une seule opération
   réunit environ un million de valeurs.
+- petit fichier démesuré une fois lu : plus de 64 Mo de contenus (et 30 fois sa taille), d'immenses
+  ressources héritées par beaucoup de pages, ou une même longue annotation citée sans fin.
+
+Les métadonnées sont retirées partout, même dans les polices. Une liste de propriétés du contenu ne
+garde que ce qui décrit le texte de la page (`ActualText`, langue).
 
 **Limites connues, non détectées :**
 
